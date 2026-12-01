@@ -302,3 +302,47 @@ def test_a_mulliken_run_from_the_input(tmp_path, capsys):
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert next(r for r in summary["results"] if r["type"] == "dos")["scalars"]["n_states"] == 32
     assert np.isfinite(np.load(str(tmp_path / "out" / "dc.npz"))["sigma"]).all()
+
+
+# --- an lcao overlap from a file and op2c's position ---------------------------
+
+
+def _diamond_moved(directory, shift):
+    lines = (DIAMOND / "conf.vasp").read_text().splitlines()
+    head, coords = lines[:8], lines[8:10]
+    moved = []
+    for line in coords:
+        frac = np.array([float(x) for x in line.split()[:3]]) + np.array(shift)
+        moved.append("  {:.10f} {:.10f} {:.10f}".format(*frac))
+    path = directory / "diamond_{}.vasp".format("_".join(str(s) for s in shift))
+    path.write_text("\n".join(head + moved) + "\n")
+    return path
+
+
+def _diamond_pieces(structure, overlap):
+    model = LcaoModel(hamiltonian=HamiltonianFile(str(DIAMOND / "hamiltonians.h5"), format="deeptb"),
+                      orbitals=OrbitalFiles(["C_gga_7au_100Ry_2s2p1d.orb"], dir=str(DIAMOND)),
+                      overlap=None if overlap is None else HamiltonianFile(str(overlap), format="deeptb"))
+    calc = RSATB(Structure.from_file(str(structure)), model,
+                 SetupOptions(kpoints=[[0.137, 0.21, 0.05]], compute_bounds=False, energy_bounds=[-50.0, 300.0]))
+    return {w: _dense_axis(calc, w, 0) for w in ("H", "S", "bond", "xbar", "delta")}
+
+
+def test_a_file_overlap_keeps_the_velocity_independent_of_the_origin(tmp_path):
+    """op2c's dipole holds (R + r_j) S_orb, which only op2c's S cancels; with S from a
+    file the model rebuilds that part from the file's S. Then delta is op2c's
+    intra-atomic dipole whatever S is used, and translating the structure leaves the
+    velocity unchanged. Without the rebuild the second check fails by orders of magnitude."""
+    overlap = tmp_path / "overlaps.h5"
+    _diamond_overlap(overlap, hop_value=0.05)
+    here = _diamond_pieces(_diamond_moved(tmp_path, [0.0, 0.0, 0.0]), overlap)
+    orbital = _diamond_pieces(_diamond_moved(tmp_path, [0.0, 0.0, 0.0]), None)
+    assert np.abs(here["delta"] - orbital["delta"]).max() < 1e-10
+    far = _diamond_pieces(_diamond_moved(tmp_path, [3.37, -5.21, 7.4]), overlap)
+
+    def velocity(p):
+        s_inv = np.linalg.inv(p["S"])
+        return 1j * (p["bond"] - p["xbar"] @ s_inv @ p["H"] + p["H"] @ s_inv @ p["delta"])
+
+    v = velocity(here)
+    assert np.abs(velocity(far) - v).max() < 1e-8 * np.abs(v).max()
