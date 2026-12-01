@@ -63,7 +63,9 @@ TEST(ioTest, ReadsLegacyRealBlocks) {
     delete[] values;
 }
 
-TEST(ioTest, ReadsComplexBlocksAndTransposeFallback) {
+// The partner of a Hermitian pair gives a block as its conjugate transpose,
+// H_ij(R) = H_ji(-R)^dagger; a plain transpose is only right for real blocks.
+TEST(ioTest, ReadsComplexBlocksAndConjugateTransposeFallback) {
     const std::string path = make_test_file();
     HDF5Handler hd(path);
 
@@ -76,10 +78,10 @@ TEST(ioTest, ReadsComplexBlocksAndTransposeFallback) {
     ASSERT_NE(values, nullptr);
     EXPECT_EQ(m, 2);
     EXPECT_EQ(n, 2);
-    EXPECT_EQ(values[0], std::complex<double>(1.0, 0.5));
-    EXPECT_EQ(values[1], std::complex<double>(3.0, 1.5));
-    EXPECT_EQ(values[2], std::complex<double>(2.0, -0.5));
-    EXPECT_EQ(values[3], std::complex<double>(4.0, -1.5));
+    EXPECT_EQ(values[0], std::complex<double>(1.0, -0.5));
+    EXPECT_EQ(values[1], std::complex<double>(3.0, -1.5));
+    EXPECT_EQ(values[2], std::complex<double>(2.0, 0.5));
+    EXPECT_EQ(values[3], std::complex<double>(4.0, 1.5));
     delete[] values;
 }
 
