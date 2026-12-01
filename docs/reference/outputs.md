@@ -156,22 +156,22 @@ fragment correction (`fragment_buffer > 0`), also `n_fragments`,
 
 | Array | Shape | Units |
 |---|---|---|
-| `sigma` | `(n_k, 6)` | S/m |
+| `sigma` | `(n_k, 6)` | S/m, S or S·m by `axis` |
 
 ### `dc_spectrum` { #dc_spectrum }
 
 | Array | Shape | Units |
 |---|---|---|
 | `energy` | `(n_moments,)` | eV, on the Chebyshev nodes |
-| `sigma` | `(n_k, n_moments, 6)` | S/m, at zero temperature |
+| `sigma` | `(n_k, n_moments, 6)` | as `dc`, at zero temperature |
 
 ### `ac` { #ac }
 
 | Array | Shape | Units |
 |---|---|---|
 | `omega_cm1` | `(nt+1,)` | frequency, cm⁻¹ (divide by 8065.56 for eV) |
-| `sigma` | `(n_k, nt+1, 6)` | complex S/m; the imaginary part is the Kramers–Kronig transform of the real part |
-| `epsilon` | `(n_k, nt+1, 6)` | complex dielectric function, $1 + i\sigma/(\varepsilon_0\omega)$ |
+| `sigma` | `(n_k, nt+1, 6)` | complex, units as `dc`; the imaginary part is the Kramers–Kronig transform of the real part |
+| `epsilon` | `(n_k, nt+1, 6)` | complex dielectric function, $1 + i\sigma/(\varepsilon_0\omega)$; this and the three below for `axis` `"abc"` only, as a sheet or a wire has no dielectric function |
 | `refractive_index` | `(n_k, nt+1, 6)` | $n = \operatorname{Re}\sqrt{\varepsilon}$ |
 | `extinction_coefficient` | `(n_k, nt+1, 6)` | $\kappa = \operatorname{Im}\sqrt{\varepsilon}$ |
 | `absorption_coefficient` | `(n_k, nt+1, 6)` | $\alpha = 2\omega\kappa/c$, cm⁻¹ |

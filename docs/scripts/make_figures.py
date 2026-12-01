@@ -88,6 +88,9 @@ def _save(fig, name):
     print("wrote", (OUT / name).relative_to(ROOT))
 
 
+E2_OVER_H = 3.8740459e-5   # S, the unit of a sheet conductance
+
+
 def n_states(summary, label="dos"):
     """The states the named result's DOS integrates to."""
     result = next(r for r in summary["results"] if r["label"] == label)
@@ -255,8 +258,8 @@ def fig_graphene_transport():
            xlim=(-8.5, 8.5), ylim=(0, None))
 
     ax = axes[1]
-    ax.plot(dc["energy"], dc["sigma"][0, :, XX] * 1e-6, color=ACCENT, lw=1.1)
-    ax.set(xlabel="Energy (eV)", ylabel=r"$\sigma_{xx}$ (MS, sheet)", title="DC conductivity, T = 0",
+    ax.plot(dc["energy"], dc["sigma"][0, :, XX] / E2_OVER_H, color=ACCENT, lw=1.1)
+    ax.set(xlabel="Energy (eV)", ylabel=r"$\sigma_{xx}$ ($e^2/h$, sheet)", title="DC conductivity, T = 0",
            xlim=(-8.5, 8.5), ylim=(0, None))
 
     ax = axes[2]

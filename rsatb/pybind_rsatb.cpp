@@ -125,6 +125,10 @@ PYBIND11_MODULE(_rsatb, m) {
         rsatb::util::Profile::report(0.0, initialized ? MPI_COMM_WORLD : MPI_COMM_NULL);
     }, "Print the accumulated phase profile for the whole run.");
 
+    m.def("conductivity_to_si", &rsatb::calc::ConductivityToSi, py::arg("axis"),
+          "SI value of one unit of rsatb's conductivity for a normalization axis: "
+          "S/m for three axes, S (a sheet) for two, S m for one.");
+
     m.def("atomic_number", [](const std::string& symbol) {
               return vbcsr::atomic::AtomicNumber(vbcsr::atomic::CanonicalSymbol(symbol));
           },

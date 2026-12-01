@@ -316,7 +316,9 @@ class RSATB:
                 memory. 0 uses min(nt, 128).
 
         Returns:
-            tuple: (sigma, omega). sigma in S/m, omega in cm^-1. Both spins are
+            tuple: (sigma, omega, properties). sigma in S/m, S or S m by `axis`,
+            omega in cm^-1; properties holds the dielectric function and the
+            optical constants, for axis "abc" only. Both spins are
             included: a spin-degenerate basis is counted twice, a spinor basis
             already holds both.
         """
@@ -343,8 +345,7 @@ class RSATB:
         mask = omega_ev > 1e-10
         eps = np.ones_like(ac_out, dtype=np.complex128)
         
-        # sigma is ac_out * 2.434e6
-        sigma_si = ac_out * 2.4341348 * 1e6
+        sigma_si = ac_out * _rsatb.conductivity_to_si(axis)
         
         # eps[:, mask, :] = 1.0 + 1j * sigma_si[:, mask, :] * hbar / (epsilon_0 * omega_ev[mask, None])
         # Need to broadcast omega_ev[mask] to (n_k, sum(mask), 6)
@@ -360,7 +361,11 @@ class RSATB:
         alpha[:, mask, :] = 2 * (omega_ev[mask][None, :, None] / hbar) * k[:, mask, :] / 2.99792458e8 / 100.0
 
         # Reshape everything to (-1, (nt+1)*6) for consistency with previous return format
-        ac_out = (ac_out * 2.4341348 * 1e6).reshape(-1, (nt+1)*6)
+        ac_out = sigma_si.reshape(-1, (nt+1)*6)
+        # A dielectric function needs a conductivity per volume; a sheet or a
+        # wire has none, so those quantities are not given for it.
+        if len(axis) != 3:
+            return ac_out, omega_out, {}
         eps = eps.reshape(-1, (nt+1)*6)
         n = n.reshape(-1, (nt+1)*6)
         k = k.reshape(-1, (nt+1)*6)
@@ -395,7 +400,7 @@ class RSATB:
                 used inside an energy integral, as in compute_dc).
 
         Returns:
-            tuple: (sigma, energy). sigma has shape (n_k, n_moments, 6), in S/m,
+            tuple: (sigma, energy). sigma has shape (n_k, n_moments, 6), in S/m, S or S m by `axis`,
             with both spins included and components in the order
             (xx, xy, xz, yy, yz, zz); energy is in eV.
         """
@@ -403,7 +408,7 @@ class RSATB:
             n_moments, formulation, axis, partition_sections, max_workspace_mb, kernel
         )
         sigma_out = np.array(sigma_out, dtype=np.float64).reshape(-1, n_moments, 6)
-        sigma_out = sigma_out * 2.4341348 * 1e6
+        sigma_out = sigma_out * _rsatb.conductivity_to_si(axis)
         energy_out = np.array(energy_out, dtype=np.float64)
         return sigma_out, energy_out
 
@@ -428,14 +433,14 @@ class RSATB:
                 decreases faster with n_moments.
 
         Returns:
-            ndarray: Conductivity tensor of shape (n_k, 6) in S/m, with both spins
+            ndarray: Conductivity tensor of shape (n_k, 6) in S/m, S or S m by `axis`, with both spins
             included and components in the order (xx, xy, xz, yy, yz, zz).
         """
         sigma_out = self._cpp_obj.compute_dc(
             n_moments, mu, temp, formulation, axis, partition_sections, max_workspace_mb, kernel
         )
         sigma_out = np.array(sigma_out, dtype=np.float64).reshape(-1, 6)
-        sigma_out = sigma_out * 2.4341348 * 1e6
+        sigma_out = sigma_out * _rsatb.conductivity_to_si(axis)
         return sigma_out
 
     def compute_occupation(self, mu, temp, indicator_threshold=1e-4, n_max=65536):

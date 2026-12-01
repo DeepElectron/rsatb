@@ -280,6 +280,24 @@ inline const op::VelocityAxis& SelectAxisData(
 // computed here, where the transport meaning of the axis knob is defined --
 // AtomicData::volume never implemented them, so single-letter inputs threw
 // "Invalid axis" from deep inside the geometry layer.
+/// The SI value of one unit of a conductivity rsatb assembles: velocities in
+/// eV Angstrom (hbar = 1), energies in eV, and the measure of the task's axis in
+/// Angstrom^d, so a conductivity is e^2/hbar times Angstrom^(2 - d).
+///   d = 3, the cell volume ("abc"): e^2/(hbar Angstrom) = 2.4341348e6 S/m
+///   d = 2, a lattice plane ("ab"): e^2/hbar = 2.4341348e-4 S, a sheet conductance
+///   d = 1, a lattice vector ("a"): e^2 Angstrom/hbar = 2.4341348e-14 S m
+/// Until 2026-11-30 the d = 3 factor was applied to every axis, so sheet values
+/// came out 1e10 too large and line values 1e20.
+inline double ConductivityToSi(const std::string& axis) {
+    constexpr double e2_over_hbar = 2.4341348e-4;  // S
+    switch (axis.size()) {
+        case 3: return e2_over_hbar * 1e10;
+        case 2: return e2_over_hbar;
+        case 1: return e2_over_hbar * 1e-10;
+    }
+    throw std::runtime_error("Conductivity axis must name one, two or three cell axes, not '" + axis + "'.");
+}
+
 inline double TransportNormalizationVolume(vbcsr::atomic::AtomicData& atomic_data,
                                            const std::string& axis) {
     if (axis == "a" || axis == "b" || axis == "c") {
@@ -1083,12 +1101,9 @@ inline void ComputeQuantumMetric(
         const int nk = ops.global_nk();
         const size_t n_omega = static_cast<size_t>(nt + 1);
 
-        // e^2 / (hbar * Angstrom) in S/m: the exact SI conversion for a
-        // conductivity assembled from velocities in the canonical eV*Angstrom
-        // (hbar = 1) convention, energies in eV and volumes in Angstrom^3
-        // (commutator_velocity.hpp UNITS). Both velocity builders store that
-        // convention, so this constant is valid for every model family.
-        constexpr double sigma_au_to_si = 2.4341348e6;
+        // S/m, S or S m by the axis (ConductivityToSi); the metric then comes
+        // out per volume, per area or per length to match.
+        const double sigma_au_to_si = ConductivityToSi(axis);
         constexpr double hbar_ev_s = 6.582119569e-16;
         constexpr double h_si = 6.62607015e-34;
         constexpr double e_si = 1.602176634e-19;

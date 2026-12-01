@@ -59,7 +59,8 @@ sigma_xx = dc["sigma"][0, :, XX]          # S/m, k-point 0
 ```
 
 For a 2D material set `axis: "ab"` on the task, so that $\sigma$ is normalized
-by the sheet area rather than a volume padded with vacuum.
+by the sheet area rather than a volume padded with vacuum. It is then a sheet
+conductance in S; divide by $e^2/h = 3.874\times10^{-5}$ S for the usual 2D unit.
 
 ## Optical spectra
 
