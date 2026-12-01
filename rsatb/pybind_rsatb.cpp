@@ -125,6 +125,10 @@ PYBIND11_MODULE(_rsatb, m) {
         rsatb::util::Profile::report(0.0, initialized ? MPI_COMM_WORLD : MPI_COMM_NULL);
     }, "Print the accumulated phase profile for the whole run.");
 
+    m.def("conductivity_to_si", &rsatb::calc::ConductivityToSi, py::arg("axis"),
+          "SI value of one unit of rsatb's conductivity for a normalization axis: "
+          "S/m for three axes, S (a sheet) for two, S m for one.");
+
     m.def("atomic_number", [](const std::string& symbol) {
               return vbcsr::atomic::AtomicNumber(vbcsr::atomic::CanonicalSymbol(symbol));
           },
@@ -498,15 +502,24 @@ PYBIND11_MODULE(_rsatb, m) {
             "both shells of a channel is genuinely ambiguous in the file format and is refused.");
 
     py::class_<rsatb::model::TightBindingFileModel, rsatb::model::Model>(m, "TightBindingFileModel",
-        "Orthogonal tight-binding model read from a Hamiltonian file.\n\n"
+        "Tight-binding model read from a Hamiltonian file, orthogonal unless an\n"
+        "overlap file is given.\n\n"
         "The one model that must be told its basis: the supported file formats\n"
         "carry no basis header.")
         .def(py::init([](rsatb::io::HamiltonianFile hamiltonian,
                          std::vector<std::string> type_symbols,
                          std::vector<int> type_norb,
                          std::vector<double> cutoff_radius,
-                         const std::string& spin) {
+                         const std::string& spin,
+                         py::object overlap,
+                         py::object position) {
                  rsatb::model::TightBindingFileConfig config;
+                 if (!overlap.is_none()) {
+                     config.overlap = py::cast<rsatb::io::HamiltonianFile>(overlap);
+                 }
+                 if (!position.is_none()) {
+                     config.position = py::cast<std::string>(position);
+                 }
                  config.hamiltonian = std::move(hamiltonian);
                  config.type_symbols = std::move(type_symbols);
                  config.type_norb = std::move(type_norb);
@@ -519,9 +532,14 @@ PYBIND11_MODULE(_rsatb, m) {
              py::arg("type_norb"),
              py::arg("cutoff_radius"),
              py::arg("spin") = "none",
-             "Orthogonal tight-binding model read from a precomputed Hamiltonian file.\n\n"
+             py::arg("overlap") = py::none(),
+             py::arg("position") = py::none(),
+             "Tight-binding model read from a precomputed Hamiltonian file.\n\n"
              "Unlike the other models the basis must be given: the supported file formats "
-             "carry no basis header, so orbital counts cannot be derived.");
+             "carry no basis header, so orbital counts cannot be derived.\n\n"
+             "overlap: a 'deeptb' file of S(R); absent means an orthogonal basis.\n"
+             "position: 'mulliken' gives a model with an overlap a velocity, exact for "
+             "band velocities and approximate for interband weight; absent means none.");
 
     py::class_<rsatb::model::LcaoModel, rsatb::model::Model>(m, "LcaoModel",
         "LCAO model: a precomputed Hamiltonian plus numerical atomic orbitals.\n\n"
@@ -531,9 +549,13 @@ PYBIND11_MODULE(_rsatb, m) {
                          rsatb::model::OrbitalFiles orbitals,
                          rsatb::model::PseudopotentialFiles pseudopotentials,
                          const std::string& spin,
-                         std::string log_file) {
+                         std::string log_file,
+                         py::object overlap) {
                  rsatb::model::LcaoConfig config;
                  config.hamiltonian = std::move(hamiltonian);
+                 if (!overlap.is_none()) {
+                     config.overlap = py::cast<rsatb::io::HamiltonianFile>(overlap);
+                 }
                  config.orbitals = std::move(orbitals);
                  config.pseudopotentials = std::move(pseudopotentials);
                  config.spin = rsatb::model::ParseSpinSpec(spin);
@@ -544,7 +566,8 @@ PYBIND11_MODULE(_rsatb, m) {
              py::arg("orbitals"),
              py::arg("pseudopotentials") = rsatb::model::PseudopotentialFiles{},
              py::arg("spin") = "none",
-             py::arg("log_file") = "op2c.log");
+             py::arg("log_file") = "op2c.log",
+             py::arg("overlap") = py::none());
 
     py::class_<rsatb::RSATB>(m, "RSATB")
         // The model is kept alive by the RSATB instance because velocity and
@@ -600,6 +623,7 @@ PYBIND11_MODULE(_rsatb, m) {
              return std::make_pair(dos_out, omega_out);
          }, py::arg("dE"), py::arg("method") = "kpm")
         .def("cell", &rsatb::RSATB::cell)
+        .def("n_states", &rsatb::RSATB::n_states)
         .def("energy_bounds", &rsatb::RSATB::energy_bounds)
         // Reference-extraction hook: one operator as global COO triplets.
         // `which` selects H, S, or a velocity representation piece for

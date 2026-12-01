@@ -20,14 +20,13 @@ import numpy as np
 
 run = "results/graphene"
 summary = json.load(open(f"{run}/summary.json"))
-emin, emax = summary["setup"]["energy_bounds"]
 
 for result in summary["results"]:
     print(result["label"], result["type"], result["seconds"], "s", result["scalars"])
 
 dos = np.load(f"{run}/dos.npz")
 energy = dos["energy"]
-rho = dos["dos"][0] / (emax - emin)     # per-orbital DOS, integrates to 1
+rho = dos["dos"][0]                     # states/eV of the cell, both spins
 ```
 
 Scalars such as `emin` or a Fermi level are stored only in `summary.json`;
@@ -40,7 +39,7 @@ import matplotlib.pyplot as plt
 
 fig, ax = plt.subplots(figsize=(5, 3))
 ax.plot(energy, rho, lw=1.2)
-ax.set(xlabel="E (eV)", ylabel="DOS (states/eV/orbital)")
+ax.set(xlabel="E (eV)", ylabel="DOS (states/eV/cell)")
 fig.tight_layout()
 fig.savefig("dos.png", dpi=200)
 ```
@@ -60,7 +59,8 @@ sigma_xx = dc["sigma"][0, :, XX]          # S/m, k-point 0
 ```
 
 For a 2D material set `axis: "ab"` on the task, so that $\sigma$ is normalized
-by the sheet area rather than a volume padded with vacuum.
+by the sheet area rather than a volume padded with vacuum. It is then a sheet
+conductance in S; divide by $e^2/h = 3.874\times10^{-5}$ S for the usual 2D unit.
 
 ## Optical spectra
 

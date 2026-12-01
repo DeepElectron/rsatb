@@ -110,8 +110,8 @@ New in this input:
   the primitive Brillouin zone on a 6 × 6 × 6 grid. `npar` = 8 gives each
   k-point its own group of processes.
 - **`fermi_level`** finds the chemical potential that holds `n_electrons`.
-  Al carries 11 valence electrons per atom in this basis; a spin-degenerate
-  basis holds one spin, so the count is $27 \times 11 / 2 = 148.5$.
+  Al carries 11 valence electrons per atom, so the cell holds
+  $27 \times 11 = 297$.
 - **`dc`** computes the DC conductivity at `mu` = 11.55 eV, the Fermi level
   of this k-point sampling.
 
@@ -124,7 +124,7 @@ OMP_NUM_THREADS=4 mpirun -n 8 rsatb run al_abacus.json
   parallel      npar=8, nsamples=16
   tasks         dos, fermi_level, dc
   ...
-  fermi_level: n_electrons=148.5, ..., mu=11.635, ...
+  fermi_level: n_electrons=297, ..., mu=11.635, ...
 ```
 
 - **Fermi level.** 11.64 eV, against 11.55 eV from exact diagonalization of
@@ -160,8 +160,7 @@ New in this input:
 - **The orbital files** are listed in order of increasing atomic number: Ga
   (31) before As (33).
 - **`occupation`** counts the electrons below `mu`, here placed in the
-  middle of the band gap. A spinor basis holds both spins, so the count is the
-  full $8 \times (13 + 5) = 144$.
+  middle of the band gap. The cell holds $8 \times (13 + 5) = 144$.
 - **`ac`** computes the optical conductivity with the same `mu`.
 
 ```bash
@@ -211,7 +210,7 @@ coupling, on this input's frequency grid (0.93 eV steps).</figcaption>
     `infer.py` runs the trained model, and `post_process.py --convert-only`
     writes `HR_atom_pairs.h5`. Point `hamiltonian.path` at that file; the
     `SR_atom_pairs.h5` written next to it is not needed, because RSATB
-    computes the overlap from the orbital files.
+    computes the overlap from the orbital files, unless `model.overlap` names a file.
 
     Without a trained model, `examples/abacus_nextham/to_nextham.py` writes
     an ABACUS Hamiltonian in NextHam's format, as was done for this example.

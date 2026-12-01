@@ -106,8 +106,9 @@ DftbModel.from_skf_directory(skf_dir, basis, heteronuclear="reject_ambiguous", s
 
 ```python
 LcaoModel(hamiltonian, orbitals, pseudopotentials=PseudopotentialFiles(),
-          spin="none", log_file="op2c.log")
+          spin="none", log_file="op2c.log", overlap=None)
 HamiltonianFile(path, format="deeptb")          # "deeptb" | "abacus" | "nextham"
+                                                # overlap: a "deeptb" file, or computed
 OrbitalFiles(names, dir="")                     # one .orb per species, ascending Z
 PseudopotentialFiles(names=[], dir="")          # optional; for testing only
 ```
@@ -115,7 +116,8 @@ PseudopotentialFiles(names=[], dir="")          # optional; for testing only
 ### `TightBindingFileModel`
 
 ```python
-TightBindingFileModel(hamiltonian, type_symbols, type_norb, cutoff_radius, spin="none")
+TightBindingFileModel(hamiltonian, type_symbols, type_norb, cutoff_radius, spin="none",
+                      overlap=None, position=None)   # position: "mulliken", needs overlap
 ```
 
 The basis must be given, because these files do not record orbital counts.
@@ -161,6 +163,7 @@ RuntimeError: compute_ac requires a velocity-capable model/operator setup.
         - __init__
         - from_graph
         - energy_bounds
+        - n_states
         - compute_dos
         - compute_pdos
         - compute_occupation

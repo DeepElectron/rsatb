@@ -33,7 +33,8 @@ nodes; `dc` folds it with $-\partial f_F/\partial E$ at one $(\mu, T)$.
 **Normalization.** For a 2D sheet with vacuum in the cell, a conductivity
 per cell volume has no physical meaning. `axis` sets $\Omega$: the cell
 volume (`"abc"`), the area of a lattice plane (`"ab"`, …) for a sheet, or the
-length of a lattice vector for a wire.
+length of a lattice vector for a wire, and the result is in S/m, S or S·m
+accordingly.
 
 ## Optical conductivity
 

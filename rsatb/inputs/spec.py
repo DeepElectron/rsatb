@@ -69,10 +69,23 @@ HAMILTONIAN_FILE = Obj(
                          "H(R) that ABACUS writes with out_mat_hs2 (hrs1_nao.csr, or "
                          "data-HR-sparse_SPIN0.csr in older versions), as text or "
                          "binary. 'nextham': NextHam's HR_atom_pairs.h5. The 'abacus' "
-                         "and 'nextham' formats need an 'lcao' model, a structure that "
-                         "lists the atoms in the order of the ABACUS calculation, and "
-                         "spin 'spinorbit' for a spin-orbit (nspin = 4) calculation.",
+                         "and 'nextham' formats need an 'lcao' model and a structure "
+                         "that lists the atoms in the order of the ABACUS calculation. "
+                         "All three need spin 'spinorbit' for a spin-orbit (nspin = 4) "
+                         "Hamiltonian.",
                          choices=("deeptb", "abacus", "nextham")), default="deeptb"),
+    })
+
+OVERLAP_FILE = Obj(
+    "A file holding the overlap S(R), for example the overlaps.h5 or "
+    "predicted_overlaps.h5 written next to a DeePTB Hamiltonian.",
+    {
+        "path": F(_path("Path to the overlap file, relative to the input file's "
+                        "directory unless absolute."), required=True),
+        "format": F(_str("File format. 'deeptb': DeePTB HDF5, with real blocks over "
+                         "spatial orbitals also when the Hamiltonian has spin-orbit "
+                         "coupling.",
+                         choices=("deeptb",)), default="deeptb"),
     })
 
 
@@ -336,6 +349,10 @@ MODEL = Union(
             ".orb files.",
             {
                 "hamiltonian": F(HAMILTONIAN_FILE, required=True),
+                "overlap": F(OVERLAP_FILE,
+                             note="To use instead of computing S from the orbital files. "
+                                  "The orbital files are still needed for the basis and "
+                                  "the position operator."),
                 "orbitals": F(Obj(
                     "Numerical atomic orbital files, one per species, in "
                     "order of increasing atomic number.",
@@ -399,6 +416,17 @@ MODEL = Union(
                                          "r_i + r_j.",
                                          min_length=1), required=True),
                 "spin": F(SPIN, default="none"),
+                "overlap": F(OVERLAP_FILE,
+                             note="Absent means an orthogonal basis."),
+                "position": F(_str(
+                    "The position operator of a model with 'overlap', which has no "
+                    "orbitals to compute one from. 'mulliken': (r_i + r_j) / 2 times "
+                    "the overlap. It gives the velocity, and so the transport tasks: "
+                    "band velocities are exact, and the error of interband terms "
+                    "grows with the transition energy, so 'dc' and low-energy 'msd' "
+                    "are its uses, and 'ac' away from low frequency is not reliable. "
+                    "Absent: a model with 'overlap' has no velocity.",
+                    choices=("mulliken",))),
             },
             checks=[lambda v, p: _equal_lengths(
                 v, p, ("type_symbols", "type_norb", "cutoff_radius"))]),
@@ -560,7 +588,10 @@ TASK = Union(
             "structure set up correctly.",
             {"label": LABEL}),
         "dos": Obj(
-            "Density of states.",
+            "Density of states, in states/eV of the simulated cell with both "
+            "spins counted. Each value is the average over one bin of the energy "
+            "grid, so it integrates to the number of states over the whole "
+            "spectrum, and to the electron count up to the Fermi level.",
             {
                 "label": LABEL,
                 "dE": F(_num("Energy resolution. The number of Chebyshev "
@@ -808,9 +839,9 @@ TASK = Union(
             "as much as one occupation task.",
             {
                 "label": LABEL,
-                "n_electrons": F(_num("Target electron count. No spin factor is "
-                                      "applied: for a spin-degenerate basis, give "
-                                      "half the number of electrons.",
+                "n_electrons": F(_num("Target number of electrons in the simulated "
+                                      "cell, both spins counted: the number the "
+                                      "dos integrates to up to the Fermi level.",
                                       exclusive_minimum=0.0), required=True),
                 "temp": F(_num("Temperature.", unit="K", minimum=0.0), required=True),
                 "indicator_threshold": F(

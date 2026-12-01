@@ -5,7 +5,9 @@
 //
 // The Hamiltonian arrives as a format-tagged file. Everything else -- the
 // overlap, the position operator, and (given pseudopotentials) the velocity --
-// is computed from the orbital basis through op2c.
+// is computed from the orbital basis through op2c. The overlap can also come
+// from a file: a model trained on H and S predicts both, and that H belongs
+// with that S.
 //
 // An LCAO basis is non-orthogonal by construction, so the orbital files are
 // required rather than optional. Previously they were inferred from whether
@@ -19,6 +21,7 @@
 #include "op2c_engine.hpp"
 
 #include "../model.hpp"
+#include "../../operator/nonorthogonal_velocity.hpp"
 #include "../hamiltonian_images.hpp"
 #include "../../io/hamiltonian_file.hpp"
 #include "../../io/hamiltonian_readers.hpp"
@@ -49,6 +52,7 @@ struct PseudopotentialFiles {
 
 struct LcaoConfig {
     io::HamiltonianFile hamiltonian;
+    io::HamiltonianFile overlap;              // optional: S(R) instead of op2c's
     OrbitalFiles orbitals;                    // required: LCAO is non-orthogonal
     PseudopotentialFiles pseudopotentials;    // optional: enables velocity
     SpinSpec spin;
@@ -87,15 +91,11 @@ public:
                 std::to_string(config.orbitals.names.size()) + " orbital files, " +
                 std::to_string(config.pseudopotentials.names.size()) + " pseudopotential files).");
         }
-        // A spinor H(R) is complex and interleaved by spin. The ABACUS and
-        // NextHam readers deliver exactly that; DeePTB spinor files are
-        // spin-block per atom and its reader is real-only.
-        if (config.spin.IsSpinor() &&
-            config.hamiltonian.format == io::HamiltonianFormat::kDeeptbHdf5) {
+        if (!config.overlap.empty() &&
+            config.overlap.format != io::HamiltonianFormat::kDeeptbHdf5) {
             throw std::runtime_error(
-                "LCAO with a spinor basis (spin '" + ToString(config.spin.treatment) +
-                "') reads its complex H(R) from the 'abacus' or 'nextham' formats; the "
-                "'deeptb' reader is spin-degenerate only.");
+                "An LCAO overlap file must be in the 'deeptb' format, not '" +
+                io::ToString(config.overlap.format) + "'.");
         }
 
         auto model = std::unique_ptr<LcaoModel>(new LcaoModel(std::move(config), comm));
@@ -137,6 +137,7 @@ public:
     HamiltonianImages BuildHamiltonianImages(AtomicData& atomic_data) const override {
         RSATB_PHASE("setup/hamiltonian_read");
         io::FileBasisLayout layout;
+        layout.spin_components = config_.spin.Components();
         if (io::NeedsBasisLayout(config_.hamiltonian.format)) {
             layout = FileLayout(atomic_data);
         }
@@ -145,6 +146,11 @@ public:
     }
 
     std::unique_ptr<ImageContainer> BuildOverlapImages(AtomicData& atomic_data) const override {
+        if (!config_.overlap.empty()) {
+            RSATB_PHASE("setup/overlap_read");
+            auto reader = io::OpenHamiltonianFile(config_.overlap);
+            return BuildOverlapImagesFromFile(atomic_data, *reader, config_.spin.Components());
+        }
         RSATB_PHASE("setup/overlap_build");
         return integrals_->build_overlap(atomic_data);
     }
@@ -186,6 +192,9 @@ public:
         integrals_->build_position(
             triplet->x.matrix.get(), triplet->y.matrix.get(), triplet->z.matrix.get(),
             atomic_data, kpoint[0], kpoint[1], kpoint[2]);
+        if (!config_.overlap.empty()) {
+            RebaseOnFileOverlap(atomic_data, kpoint, *triplet);
+        }
         return triplet;
     }
 
@@ -206,6 +215,58 @@ public:
 private:
     LcaoModel(LcaoConfig config, MPI_Comm comm)
         : config_(std::move(config)), comm_(comm) {}
+
+    /// Makes op2c's position consistent with an overlap read from a file.
+    ///
+    /// op2c's dipole is X0 = d + (R + r_j) S_orb: the orbitals' own intra-atomic
+    /// dipole d, which decays with the bond, plus where each orbital sits times its
+    /// overlap. The velocity removes the second part with the model's overlap,
+    /// delta = X0 - (R + r_j) S, which leaves d exactly when S is op2c's. A
+    /// predicted or DFT-written S is not, and then delta keeps (R + r_j)(S_orb -
+    /// S), an absolute coordinate that grows with the distance from the origin:
+    /// translating displaced GaAs by 13.7 cells moved the velocity by 1.8e-3 with
+    /// S as ABACUS wrote it, and by 35 with S off by 2e-3. So the second part is
+    /// rebuilt from the overlap actually used, X = X0 + (R + r_j)(S_file - S_orb):
+    /// delta becomes d, and xbar = d + (R + r_j - r_i) S_file holds only
+    /// displacements.
+    ///
+    /// Both overlaps are built once, at the first k-point, and kept: two
+    /// containers the size of S.
+    void RebaseOnFileOverlap(AtomicData& atomic_data, const KPoint& kpoint,
+                             PositionTriplet& position) const {
+        RSATB_PHASE("setup/position_rebase");
+        if (overlap_owner_ != &atomic_data) {
+            auto reader = io::OpenHamiltonianFile(config_.overlap);
+            file_overlap_ = BuildOverlapImagesFromFile(atomic_data, *reader, config_.spin.Components());
+            orbital_overlap_ = integrals_->build_overlap(atomic_data);
+            overlap_owner_ = &atomic_data;
+        }
+        using Matrix = op::VelocityTriplet::Matrix;
+        using Scalar = op::VelocityTriplet::Scalar;
+        vbcsr::DistGraph* graph = atomic_data.get_graph();
+        std::unique_ptr<Matrix> file_store[3], orbital_store[3];
+        Matrix* file_moment[3];
+        Matrix* orbital_moment[3];
+        for (int a = 0; a < 3; ++a) {
+            file_store[a] = std::make_unique<Matrix>(graph);
+            orbital_store[a] = std::make_unique<Matrix>(graph);
+            file_moment[a] = file_store[a].get();
+            orbital_moment[a] = orbital_store[a].get();
+        }
+        op::AccumulateBondMoment(atomic_data, *file_overlap_, kpoint, Scalar(1.0, 0.0),
+                                 op::MomentWeight::kKetPosition, file_moment);
+        op::AccumulateBondMoment(atomic_data, *orbital_overlap_, kpoint, Scalar(1.0, 0.0),
+                                 op::MomentWeight::kKetPosition, orbital_moment);
+        op::PositionAxisData* axes[3] = {&position.x, &position.y, &position.z};
+        for (int a = 0; a < 3; ++a) {
+            auto rebased = std::make_unique<Matrix>(graph);
+            op::detail::AddScaledRows(atomic_data, *rebased, *axes[a]->matrix, false, a, Scalar(1.0, 0.0));
+            op::detail::AddScaledRows(atomic_data, *rebased, *file_moment[a], false, a, Scalar(1.0, 0.0));
+            op::detail::AddScaledRows(atomic_data, *rebased, *orbital_moment[a], false, a, Scalar(-1.0, 0.0));
+            rebased->assemble();
+            axes[a]->matrix = std::move(rebased);
+        }
+    }
 
     // op2c tabulation is expensive, so it happens once here and is reused for
     // every k-point. The previous code rebuilt the two-center tables on every
@@ -283,6 +344,10 @@ private:
 
     LcaoConfig config_;
     MPI_Comm comm_ = MPI_COMM_WORLD;
+    // The two overlaps RebaseOnFileOverlap compares, for the graph they were built on.
+    mutable const AtomicData* overlap_owner_ = nullptr;
+    mutable std::unique_ptr<ImageContainer> file_overlap_;
+    mutable std::unique_ptr<ImageContainer> orbital_overlap_;
     std::shared_ptr<lcao::Op2cEngine> integrals_;
     BasisSpec basis_;
     bool has_velocity_ = false;

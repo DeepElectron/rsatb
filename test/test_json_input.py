@@ -307,15 +307,64 @@ def _spinor_lcao(file_format, tasks=()):
     }
 
 
-@pytest.mark.parametrize("file_format", ["abacus", "nextham"])
-def test_a_spin_orbit_hamiltonian_is_read_from_abacus_order_files(file_format):
+@pytest.mark.parametrize("file_format", ["deeptb", "abacus", "nextham"])
+def test_a_spin_orbit_hamiltonian_is_read_from_every_format(file_format):
     _, issues = check.resolve(_spinor_lcao(file_format), check_paths=False)
     assert errors(issues) == []
 
 
-def test_a_spin_orbit_hamiltonian_is_not_read_from_deeptb():
-    _, issues = check.resolve(_spinor_lcao("deeptb"), check_paths=False)
+def test_slater_koster_tables_cannot_be_spinor():
+    model = copy.deepcopy(templates.get("sktb"))
+    model["model"]["spin"] = "spinorbit"
+    _, issues = check.resolve(model, check_paths=False)
     assert paths(errors(issues)) == ["model.spin"]
+
+
+def _tb_file(**extra):
+    model = {"type": "tb_file", "hamiltonian": {"path": "h.h5"}, "type_symbols": ["C"],
+             "type_norb": [4], "cutoff_radius": [1.6]}
+    model.update(extra)
+    return model
+
+
+@pytest.mark.parametrize("extra, velocity", [
+    ({}, True),
+    ({"overlap": {"path": "s.h5"}}, False),
+    ({"overlap": {"path": "s.h5"}, "position": "mulliken"}, True),
+])
+def test_a_tb_file_velocity_follows_its_overlap_and_position(extra, velocity):
+    document = {"structure": {"file": "a.vasp"}, "model": _tb_file(**extra),
+                "tasks": [{"type": "dc", "mu": 0.0, "temp": 300.0, "n_moments": 10}]}
+    _, issues = check.resolve(document, check_paths=False)
+    assert (paths(errors(issues)) == []) == velocity
+
+
+def test_the_mulliken_position_needs_an_overlap():
+    document = {"structure": {"file": "a.vasp"}, "model": _tb_file(position="mulliken"), "tasks": []}
+    _, issues = check.resolve(document, check_paths=False)
+    assert paths(errors(issues)) == ["model.position"]
+
+
+@pytest.mark.parametrize("kind, warned", [("ac", True), ("dc", False)])
+def test_the_mulliken_position_warns_where_interband_weight_matters(kind, warned):
+    task = {"type": kind, "mu": 0.0, "temp": 300.0}
+    task.update({"ac": {"nt": 10, "n_kpm": 10}, "dc": {"n_moments": 10}}[kind])
+    document = {"structure": {"file": "a.vasp"}, "tasks": [task],
+                "model": _tb_file(overlap={"path": "s.h5"}, position="mulliken")}
+    _, issues = check.resolve(document, check_paths=False)
+    assert errors(issues) == []
+    assert any("Mulliken" in str(issue) for issue in warnings(issues)) == warned
+
+
+def test_the_overlap_file_is_an_optional_deeptb_file():
+    document = _spinor_lcao("deeptb")
+    document["model"]["overlap"] = {"path": "overlaps.h5"}
+    resolved, issues = check.resolve(document, check_paths=False)
+    assert errors(issues) == []
+    assert resolved["model"]["overlap"]["format"] == "deeptb"
+    document["model"]["overlap"]["format"] = "abacus"
+    _, issues = check.resolve(document, check_paths=False)
+    assert paths(errors(issues)) == ["model.overlap.format"]
 
 
 @pytest.mark.parametrize("kind", ["ldos", "density"])
@@ -509,6 +558,84 @@ def test_a_graphene_dos_runs_from_json(tmp_path, capsys):
     assert arrays["energy"].shape[0] == arrays["dos"].shape[1]
 
 
+@pytest.mark.order(-1)
+@pytest.mark.parametrize("method", ["kpm", "corr"])
+def test_the_dos_counts_states_and_electrons(tmp_path, capsys, method):
+    """The DOS integrates to the cell's states, and to its electrons up to mu.
+
+    Graphene at half filling: 8 atoms x 1 pz x 2 spins = 16 states, 8 electrons.
+    One electron per atom is what the Fermi level then holds, and with both
+    spins counted that is also what the density and transport tasks mean.
+    """
+    pytest.importorskip("_rsatb")
+    numpy = pytest.importorskip("numpy")
+    document = copy.deepcopy(templates.get("sktb"))
+    document["structure"]["supercell"] = [2, 2, 1]
+    document["run"]["nsamples"] = 16
+    document["run"]["kpoints"] = {"mesh": [8, 8, 1]}
+    document["tasks"] = [{"type": "dos", "dE": 0.1, "method": method},
+                         {"type": "pdos", "dE": 0.1, "projection": "atom"},
+                         {"type": "fermi_level", "n_electrons": 8, "temp": 300.0}]
+    document["output"] = {"dir": str(tmp_path / "out")}
+    path = tmp_path / "input.json"
+    path.write_text(json.dumps(document))
+
+    assert main(["run", str(path)]) == 0
+
+    summary = json.loads((tmp_path / "out" / "summary.json").read_text())
+    scalars = {r["type"]: r["scalars"] for r in summary["results"]}
+    assert scalars["dos"]["n_states"] == 16
+    assert scalars["fermi_level"]["n_electrons"] == pytest.approx(8, rel=1e-6)
+
+    arrays = numpy.load(str(tmp_path / "out" / "dos.npz"))
+    energy, dos = arrays["energy"], arrays["dos"].mean(axis=0)
+    assert numpy.trapezoid(dos, energy) == pytest.approx(16, rel=1e-4)
+    # Per k-point too: a line narrower than the grid must not count more than once.
+    rows = numpy.trapezoid(arrays["dos"], energy, axis=1)
+    assert numpy.abs(rows - 16).max() < 1e-2
+    mu = scalars["fermi_level"]["mu"]
+    filled = energy <= mu
+    assert numpy.trapezoid(dos[filled], energy[filled]) == pytest.approx(8, rel=1e-2)
+
+    # The projections carry the same unit: each atom holds 2 of the 16 states.
+    pdos = numpy.load(str(tmp_path / "out" / "pdos.npz"))
+    assert numpy.trapezoid(pdos["total"].mean(axis=0), pdos["energy"]) == pytest.approx(16, rel=1e-4)
+    per_atom = numpy.trapezoid(pdos["pdos"].mean(axis=0), pdos["energy"], axis=-1)
+    assert per_atom.shape == (8,)
+    assert per_atom.sum() == pytest.approx(16, rel=1e-4)
+
+
+@pytest.mark.order(-1)
+def test_a_sheet_conductance_is_the_bulk_value_times_the_thickness(tmp_path, capsys):
+    """S/m, S and S m follow the axis: sheet = bulk x |c|, wire = bulk x |a x b| ... in metres.
+
+    test_transport_scale pins the bulk value against an analytic S/m, so this
+    pins the other two. Until 2026-11-30 every axis took the S/m factor, which
+    put sheets 1e10 and wires 1e20 too high.
+    """
+    pytest.importorskip("_rsatb")
+    numpy = pytest.importorskip("numpy")
+    document = copy.deepcopy(templates.get("sktb"))
+    document["structure"]["supercell"] = [4, 4, 1]
+    document["run"]["nsamples"] = 2
+    document["run"]["kpoints"] = {"mesh": [4, 4, 1]}
+    dc = {"type": "dc", "n_moments": 128, "mu": 0.5, "temp": 300.0}
+    document["tasks"] = [dict(dc, label=axis, axis=axis) for axis in ("abc", "ab", "a")]
+    document["output"] = {"dir": str(tmp_path / "out")}
+    path = tmp_path / "input.json"
+    path.write_text(json.dumps(document))
+    assert main(["run", str(path)]) == 0
+
+    sigma = {axis: numpy.load(str(tmp_path / "out" / (axis + ".npz")))["sigma"][0, 0] for axis in ("abc", "ab", "a")}
+    cell = numpy.array(document["structure"]["cell"]) * numpy.array([[4], [4], [1]])
+    volume = abs(numpy.linalg.det(cell))
+    thickness = volume / numpy.linalg.norm(numpy.cross(cell[0], cell[1]))
+    cross_section = volume / numpy.linalg.norm(cell[0])
+    assert sigma["abc"] > 0
+    assert sigma["ab"] == pytest.approx(sigma["abc"] * thickness * 1e-10, rel=1e-9)
+    assert sigma["a"] == pytest.approx(sigma["abc"] * cross_section * 1e-20, rel=1e-9)
+
+
 def test_the_axis_choices_volume_is_rejected_only_at_check_time():
     """Cartesian letters and the non-cyclic 'ac' are not volume axes.
 
@@ -525,10 +652,11 @@ def test_the_axis_choices_volume_is_rejected_only_at_check_time():
 
 @pytest.mark.order(-1)
 def test_every_transport_axis_choice_runs_and_scales_by_its_volume(tmp_path):
-    """One dc_spectrum per AXIS choice; sigma * volume(axis) is invariant.
+    """One dc_spectrum per AXIS choice; sigma * measure(axis), in metres, is invariant.
 
-    The axis picks the normalization volume and nothing else, so runs that
-    share every other knob differ by the exact volume ratio. The cell is
+    The axis picks the normalization measure -- a volume, an area or a length,
+    in Angstrom^d -- and with it the SI unit, S/m, S or S m. So in SI, runs that
+    share every other knob differ by the measure ratio in metres. The cell is
     made fully triclinic first: on the stock cell b, c and a, c are
     orthogonal pairs, and |v x w| = |v||w| bugs would cancel.
     """
@@ -566,7 +694,7 @@ def test_every_transport_axis_choice_runs_and_scales_by_its_volume(tmp_path):
     for axis in spec.AXIS.choices:
         sigma = numpy.load(str(tmp_path / "out" / ("sigma_" + axis + ".npz")))["sigma"]
         assert numpy.isfinite(sigma).all(), axis
-        rescaled = sigma * volume[axis]
+        rescaled = sigma * volume[axis] * 1e-10 ** len(axis)   # Angstrom^d -> m^d
         if reference is None:
             reference = rescaled
             assert numpy.abs(reference).max() > 0.0

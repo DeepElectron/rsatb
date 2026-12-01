@@ -129,8 +129,11 @@ class RSATB:
                 reconstructed from the same moments.
 
         Returns:
-            tuple: (dos, energy) as NumPy arrays. `dos` holds all k-points in one
-            flat array; `dos.reshape(-1, len(energy))` separates them.
+            tuple: (dos, energy) as NumPy arrays. `dos` is in states/eV of the
+            simulated cell, both spins counted: it integrates to n_states() over
+            the whole spectrum and to the electron count up to the Fermi level.
+            It holds all k-points in one flat array;
+            `dos.reshape(-1, len(energy))` separates them.
         """
         dos_out, omega_out = self._cpp_obj.compute_dos(dE, method)
         return np.array(dos_out), np.array(omega_out)
@@ -155,7 +158,8 @@ class RSATB:
         Returns:
             dict with keys:
                 energy: (2*nt,) energy grid in eV.
-                pdos: (n_kpoint, n_group, 2*nt) projected DOS.
+                pdos: (n_kpoint, n_group, 2*nt) projected DOS, in states/eV as
+                    compute_dos.
                 total: (n_kpoint, 2*nt) total DOS; equals pdos.sum(axis=1) up to
                     rounding.
                 n_group: number of groups.
@@ -275,6 +279,14 @@ class RSATB:
             out["grid"] = full.reshape((n_energy,) + tuple(out["shape"]))
         return out
 
+    def n_states(self):
+        """Return the states in the simulated cell, both spins counted.
+
+        The DOS integrates to this over the whole spectrum: twice the basis size
+        for a spin-degenerate basis, the basis size for a spinor one.
+        """
+        return self._cpp_obj.n_states()
+
     def energy_bounds(self):
         """Return the energy window (emin, emax) that the expansions are scaled to.
 
@@ -304,7 +316,9 @@ class RSATB:
                 memory. 0 uses min(nt, 128).
 
         Returns:
-            tuple: (sigma, omega). sigma in S/m, omega in cm^-1. Both spins are
+            tuple: (sigma, omega, properties). sigma in S/m, S or S m by `axis`,
+            omega in cm^-1; properties holds the dielectric function and the
+            optical constants, for axis "abc" only. Both spins are
             included: a spin-degenerate basis is counted twice, a spinor basis
             already holds both.
         """
@@ -331,8 +345,7 @@ class RSATB:
         mask = omega_ev > 1e-10
         eps = np.ones_like(ac_out, dtype=np.complex128)
         
-        # sigma is ac_out * 2.434e6
-        sigma_si = ac_out * 2.4341348 * 1e6
+        sigma_si = ac_out * _rsatb.conductivity_to_si(axis)
         
         # eps[:, mask, :] = 1.0 + 1j * sigma_si[:, mask, :] * hbar / (epsilon_0 * omega_ev[mask, None])
         # Need to broadcast omega_ev[mask] to (n_k, sum(mask), 6)
@@ -348,7 +361,11 @@ class RSATB:
         alpha[:, mask, :] = 2 * (omega_ev[mask][None, :, None] / hbar) * k[:, mask, :] / 2.99792458e8 / 100.0
 
         # Reshape everything to (-1, (nt+1)*6) for consistency with previous return format
-        ac_out = (ac_out * 2.4341348 * 1e6).reshape(-1, (nt+1)*6)
+        ac_out = sigma_si.reshape(-1, (nt+1)*6)
+        # A dielectric function needs a conductivity per volume; a sheet or a
+        # wire has none, so those quantities are not given for it.
+        if len(axis) != 3:
+            return ac_out, omega_out, {}
         eps = eps.reshape(-1, (nt+1)*6)
         n = n.reshape(-1, (nt+1)*6)
         k = k.reshape(-1, (nt+1)*6)
@@ -383,7 +400,7 @@ class RSATB:
                 used inside an energy integral, as in compute_dc).
 
         Returns:
-            tuple: (sigma, energy). sigma has shape (n_k, n_moments, 6), in S/m,
+            tuple: (sigma, energy). sigma has shape (n_k, n_moments, 6), in S/m, S or S m by `axis`,
             with both spins included and components in the order
             (xx, xy, xz, yy, yz, zz); energy is in eV.
         """
@@ -391,7 +408,7 @@ class RSATB:
             n_moments, formulation, axis, partition_sections, max_workspace_mb, kernel
         )
         sigma_out = np.array(sigma_out, dtype=np.float64).reshape(-1, n_moments, 6)
-        sigma_out = sigma_out * 2.4341348 * 1e6
+        sigma_out = sigma_out * _rsatb.conductivity_to_si(axis)
         energy_out = np.array(energy_out, dtype=np.float64)
         return sigma_out, energy_out
 
@@ -416,14 +433,14 @@ class RSATB:
                 decreases faster with n_moments.
 
         Returns:
-            ndarray: Conductivity tensor of shape (n_k, 6) in S/m, with both spins
+            ndarray: Conductivity tensor of shape (n_k, 6) in S/m, S or S m by `axis`, with both spins
             included and components in the order (xx, xy, xz, yy, yz, zz).
         """
         sigma_out = self._cpp_obj.compute_dc(
             n_moments, mu, temp, formulation, axis, partition_sections, max_workspace_mb, kernel
         )
         sigma_out = np.array(sigma_out, dtype=np.float64).reshape(-1, 6)
-        sigma_out = sigma_out * 2.4341348 * 1e6
+        sigma_out = sigma_out * _rsatb.conductivity_to_si(axis)
         return sigma_out
 
     def compute_occupation(self, mu, temp, indicator_threshold=1e-4, n_max=65536):
@@ -432,7 +449,7 @@ class RSATB:
         The expansion degree is chosen after the moments are computed, from the
         sampled spectrum. For extended systems it is set by the smoothness of the
         DOS near mu, not by the temperature, so it does not grow as the
-        temperature is lowered. No spin factor is applied.
+        temperature is lowered.
 
         Args:
             mu (float): Chemical potential in eV.
@@ -444,8 +461,9 @@ class RSATB:
             n_max (int, optional): Maximum expansion degree.
 
         Returns:
-            dict: n_electrons, band_energy (eV), mu, n_moments, indicator,
-            indicator_fired. indicator_fired is False when n_max was reached
+            dict: n_electrons (of the simulated cell, both spins counted),
+            band_energy (eV), mu, n_moments, indicator, indicator_fired.
+            indicator_fired is False when n_max was reached
             before the indicator fell below its threshold.
         """
         return self._cpp_obj.compute_occupation(mu, temp, indicator_threshold, n_max)
@@ -459,9 +477,8 @@ class RSATB:
         for example at several temperatures, cost little.
 
         Args:
-            n_electrons (float): Target electron count. No spin factor is
-                applied: for a spin-degenerate basis, give half the number of
-                electrons.
+            n_electrons (float): Target electron count of the simulated cell,
+                both spins counted.
             temp (float): Temperature in K.
             indicator_threshold (float, optional): Threshold of the error
                 indicator; see compute_occupation.

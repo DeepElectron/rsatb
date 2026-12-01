@@ -120,6 +120,12 @@ struct ObservableContext {
     /// are degenerate, 1 when it is a spinor basis holding both explicitly.
     double SpinDegeneracy() const { return spin_components == 2 ? 1.0 : 2.0; }
 
+    /// States in the simulated cell, both spins counted: what the DOS integrates
+    /// to over the whole spectrum, and the most electrons the cell can hold.
+    double StatesInCell() const {
+        return SpinDegeneracy() * static_cast<double>(atomic_data->norb());
+    }
+
     setup::OperatorSet& RequireOperators() const {
         if (operators == nullptr) {
             throw std::runtime_error(
@@ -274,6 +280,24 @@ inline const op::VelocityAxis& SelectAxisData(
 // computed here, where the transport meaning of the axis knob is defined --
 // AtomicData::volume never implemented them, so single-letter inputs threw
 // "Invalid axis" from deep inside the geometry layer.
+/// The SI value of one unit of a conductivity rsatb assembles: velocities in
+/// eV Angstrom (hbar = 1), energies in eV, and the measure of the task's axis in
+/// Angstrom^d, so a conductivity is e^2/hbar times Angstrom^(2 - d).
+///   d = 3, the cell volume ("abc"): e^2/(hbar Angstrom) = 2.4341348e6 S/m
+///   d = 2, a lattice plane ("ab"): e^2/hbar = 2.4341348e-4 S, a sheet conductance
+///   d = 1, a lattice vector ("a"): e^2 Angstrom/hbar = 2.4341348e-14 S m
+/// Until 2026-11-30 the d = 3 factor was applied to every axis, so sheet values
+/// came out 1e10 too large and line values 1e20.
+inline double ConductivityToSi(const std::string& axis) {
+    constexpr double e2_over_hbar = 2.4341348e-4;  // S
+    switch (axis.size()) {
+        case 3: return e2_over_hbar * 1e10;
+        case 2: return e2_over_hbar;
+        case 1: return e2_over_hbar * 1e-10;
+    }
+    throw std::runtime_error("Conductivity axis must name one, two or three cell axes, not '" + axis + "'.");
+}
+
 inline double TransportNormalizationVolume(vbcsr::atomic::AtomicData& atomic_data,
                                            const std::string& axis) {
     if (axis == "a" || axis == "b" || axis == "c") {
@@ -308,6 +332,10 @@ inline double TransportNormalizationVolume(vbcsr::atomic::AtomicData& atomic_dat
 // Both kernels honour dE as their broadening FWHM and report on the same
 // uniform 2*nt energy grid, so switching methods changes the kernel, not
 // the resolution, the cost class, or the output shape.
+//
+// The result is in states/eV of the simulated cell, both spins counted: over
+// the whole spectrum it integrates to StatesInCell(), and up to the Fermi level
+// to the electron count fermi_level and occupation report.
 inline void ComputeDos(const ObservableContext& context, double de_ev, std::vector<double>& dos_out, std::vector<double>& omega_out,
                        const std::string& method = "kpm") {
     RSATB_PHASE("task/dos");
@@ -367,11 +395,6 @@ inline void ComputeDos(const ObservableContext& context, double de_ev, std::vect
         double shift = (ops.emax() + ops.emin()) / 2.0;
 
         if (method == "kpm") {
-            std::vector<double> x_grid(2 * nt);
-            for (int i = 0; i < nt; ++i) {
-                x_grid[i] = static_cast<double>(i - nt) / nt;
-                x_grid[nt + i] = static_cast<double>(i) / nt;
-            }
             for (const auto& kp : ops.local_kpoints()) {
                 int k_idx = kp.first;
                 auto cheby = context.MakeChebyshev(ops.kpoint_state(k_idx));
@@ -385,8 +408,8 @@ inline void ComputeDos(const ObservableContext& context, double de_ev, std::vect
                 // unnormalised inverse FFT of C(t) sampled at dt = pi gives
                 // 2*rho_scaled, so the KPM density (integral mu_0 = 1) is
                 // scaled by 2 as well. Verified against "corr" in test_dos.
-                const std::vector<double> rho =
-                    rsatb::calc::evaluate_kpm_density(mu, x_grid, 0.5 / nt);
+                // A bin average, not a point sample: see kpm_bin_density.
+                const std::vector<double> rho = rsatb::calc::kpm_bin_density(mu, nt);
                 size_t offset = k_idx * 2 * nt;
                 for (int i = 0; i < 2 * nt; ++i) {
                     local_dos[offset + i] = 2.0 * rho[i];
@@ -432,6 +455,13 @@ inline void ComputeDos(const ObservableContext& context, double de_ev, std::vect
             }
         }
 
+        // Both routes above give 2 rho(x), rho being the density in the scaled
+        // variable x = (E - shift) / half_width, of unit integral since the
+        // sample vectors are unit-norm. So per unit of E the density of one unit
+        // of trace is 2 rho / span, and the trace is StatesInCell().
+        const double to_states_per_ev = context.StatesInCell() / span;
+        for (double& value : local_dos) value *= to_states_per_ev;
+
         dos_out = std::move(local_dos);
         context.GatherKPointResults(&dos_out);
 
@@ -452,7 +482,7 @@ inline void ComputeDos(const ObservableContext& context, double de_ev, std::vect
 // orbitals, the solve form onto Mulliken populations (which may legitimately
 // go negative). See pdos.hpp for the derivation. KPM (Jackson) only: the
 // correlation route reconstructs per group just as linearly, but nothing
-// production asks for it yet.
+// production asks for it yet. In states/eV of the simulated cell, as ComputeDos.
 inline void ComputePdos(const ObservableContext& context, double de_ev,
                         const std::string& projection, std::vector<double>& pdos_out,
                         std::vector<double>& total_out, std::vector<double>& omega_out,
@@ -505,12 +535,8 @@ inline void ComputePdos(const ObservableContext& context, double de_ev,
 
     const double scale = half_width;
     const double shift = (ops.emax() + ops.emin()) / 2.0;
-    std::vector<double> x_grid(2 * nt);
-    for (int i = 0; i < nt; ++i) {
-        x_grid[i] = static_cast<double>(i - nt) / nt;
-        x_grid[nt + i] = static_cast<double>(i) / nt;
-    }
 
+    const double to_states_per_ev = context.StatesInCell() / span;  // as ComputeDos
     const size_t per_k = static_cast<size_t>(groups.n_groups) * 2 * nt;
     std::vector<double> local_pdos(ops.global_nk() * per_k, 0.0);
     std::vector<double> local_total(ops.global_nk() * static_cast<size_t>(2 * nt), 0.0);
@@ -527,21 +553,19 @@ inline void ComputePdos(const ObservableContext& context, double de_ev,
                 ? kpm_pdos_moments(*cheby, *context.samples->sample_vec, N, groups)
                 : kpm_pdos_moments(*cheby, *context.samples->sample_multi_vec, N, groups);
 
-        // Same amplitude convention as ComputeDos (x2 against the unnormalised
-        // inverse FFT of the correlation route), so total == the dos task's
-        // output and the group rows sum to it.
-        const std::vector<double> rho_total =
-            evaluate_kpm_density(mom.total, x_grid, 0.5 / nt);
+        // Same amplitude as ComputeDos, so total == the dos task's output and
+        // the group rows sum to it.
+        const std::vector<double> rho_total = kpm_bin_density(mom.total, nt);
         for (int i = 0; i < 2 * nt; ++i) {
-            local_total[k_idx * static_cast<size_t>(2 * nt) + i] = 2.0 * rho_total[i];
+            local_total[k_idx * static_cast<size_t>(2 * nt) + i] = 2.0 * rho_total[i] * to_states_per_ev;
         }
         std::vector<std::complex<double>> mu_g(N);
         for (int g = 0; g < groups.n_groups; ++g) {
             for (int m = 0; m < N; ++m) mu_g[m] = mom.at(g, m);
-            const std::vector<double> rho = evaluate_kpm_density(mu_g, x_grid, 0.5 / nt);
+            const std::vector<double> rho = kpm_bin_density(mu_g, nt);
             double* out = local_pdos.data() + k_idx * per_k +
                           static_cast<size_t>(g) * 2 * nt;
-            for (int i = 0; i < 2 * nt; ++i) out[i] = 2.0 * rho[i];
+            for (int i = 0; i < 2 * nt; ++i) out[i] = 2.0 * rho[i] * to_states_per_ev;
         }
     }
 
@@ -1077,12 +1101,9 @@ inline void ComputeQuantumMetric(
         const int nk = ops.global_nk();
         const size_t n_omega = static_cast<size_t>(nt + 1);
 
-        // e^2 / (hbar * Angstrom) in S/m: the exact SI conversion for a
-        // conductivity assembled from velocities in the canonical eV*Angstrom
-        // (hbar = 1) convention, energies in eV and volumes in Angstrom^3
-        // (commutator_velocity.hpp UNITS). Both velocity builders store that
-        // convention, so this constant is valid for every model family.
-        constexpr double sigma_au_to_si = 2.4341348e6;
+        // S/m, S or S m by the axis (ConductivityToSi); the metric then comes
+        // out per volume, per area or per length to match.
+        const double sigma_au_to_si = ConductivityToSi(axis);
         constexpr double hbar_ev_s = 6.582119569e-16;
         constexpr double h_si = 6.62607015e-34;
         constexpr double e_si = 1.602176634e-19;
@@ -1139,8 +1160,9 @@ inline void ComputeQuantumMetric(
 // ---------------------------------------------------------------------------
 
 struct OccupationResult {
-    // Stochastic trace estimates: Tr[f(H)] and Tr[H f(H)] averaged over
-    // k-points. No spin-degeneracy factor is applied.
+    // Stochastic trace estimates of g_s Tr[f(H)] and g_s Tr[H f(H)], averaged
+    // over k-points: the electrons of the simulated cell, both spins counted,
+    // and their band energy. A spin-degenerate basis has g_s = 2.
     double n_electrons = 0.0;
     double band_energy = 0.0;
     double mu = 0.0;
@@ -1229,8 +1251,7 @@ inline OccupationResult ComputeOccupation(const ObservableContext& context,
     }
     detail::ReduceScalars(context, sums, 2, MPI_SUM);
 
-    const double trace_scale = static_cast<double>(context.atomic_data->norb()) /
-                               static_cast<double>(ops.global_nk());
+    const double trace_scale = context.StatesInCell() / static_cast<double>(ops.global_nk());
     res.n_electrons = trace_scale * sums[0];
     res.band_energy = trace_scale * sums[1];
 
@@ -1275,8 +1296,7 @@ inline OccupationResult ComputeFermiLevel(
     const std::vector<TraceMoments> kmoms =
         detail::LocalTraceMoments(context, temp, anchor, opt, &res);
 
-    const double trace_scale = static_cast<double>(context.atomic_data->norb()) /
-                               static_cast<double>(ops.global_nk());
+    const double trace_scale = context.StatesInCell() / static_cast<double>(ops.global_nk());
     auto trace_sum = [&](double mu_trial, KpmKernel kernel, bool energy_weighted) {
         double local = 0.0;
         for (const TraceMoments& tm : kmoms) {
