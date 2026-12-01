@@ -71,6 +71,11 @@ combination.
     the number of threads per process. For large basis sets, use fewer
     threads per process.
 
+In a spinor basis (spin-orbit coupling) the overlap does not couple the spins:
+$S = S_{\text{sp}} \otimes I_2$, and so $Z = Z_{\text{sp}} \otimes I_2$ exactly.
+RSATB stores and computes both at the size of the spatial basis and applies them
+to spinor vectors directly, so the overlap costs no more than without spin.
+
 ## Conditioning
 
 LCAO bases with diffuse or polarization orbitals are ill-conditioned; a

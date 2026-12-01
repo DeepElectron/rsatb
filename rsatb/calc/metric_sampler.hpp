@@ -53,7 +53,27 @@ class MetricSampler {
     /// Zt is borrowed, not copied: it is as large as S, and the caller
     /// usually shares one factor across several samplers. It must outlive this.
     MetricSampler(Matrix& S, Matrix& Zt, MetricSamplerOptions options = {})
-        : options_(options), zt_(Zt, kBorrowFactor), w_(S, zt_) {
+        : MetricSampler(std::make_unique<SpinFactoredMatrix<T>>(SpinFactoredMatrix<T>::Borrowing(S)),
+                        std::make_unique<SpinFactoredMatrix<T>>(SpinFactoredMatrix<T>::Borrowing(Zt)),
+                        options) {}
+
+    /// The same, with S and Zt in the form the operator set stores them.
+    MetricSampler(SpinFactoredMatrix<T>& S, SpinFactoredMatrix<T>& Zt,
+                  MetricSamplerOptions options = {})
+        : options_(options), s_(&S), zt_(Zt, kBorrowFactor), w_(S, zt_) {
+        Initialize();
+    }
+
+  private:
+    MetricSampler(std::unique_ptr<SpinFactoredMatrix<T>> S, std::unique_ptr<SpinFactoredMatrix<T>> Zt,
+                  MetricSamplerOptions options)
+        : options_(options), s_owned_(std::move(S)), zt_owned_(std::move(Zt)), s_(s_owned_.get()),
+          zt_(*zt_owned_, kBorrowFactor), w_(*s_owned_, zt_) {
+        Initialize();
+    }
+
+    void Initialize() {
+        SpinFactoredMatrix<T>& S = *s_;
         MeasureSpectrum(S);
         // Pad by a fraction of the measured width, floored by the
         // eigensolver's own accuracy so the true spectrum cannot sit outside
@@ -89,6 +109,7 @@ class MetricSampler {
                                                 lo, hi);
     }
 
+  public:
     /// c0 = Zt q(W) xi, for xi with E[xi xi^H] = I (Rademacher or phases).
     void Sample(const Vector& xi, Vector& c0) {
         if (!tmp_) tmp_ = std::make_unique<Vector>(xi.graph);
@@ -138,20 +159,20 @@ class MetricSampler {
     /// Extremal eigenvalues of W = Zt^H S Zt, via the composed-operator mode
     /// of the repo's eigensolver. Also certifies w_min > 0, i.e. that Zt is
     /// invertible and S positive definite -- never assumed.
-    void MeasureSpectrum(Matrix& S) {
+    void MeasureSpectrum(SpinFactoredMatrix<T>& S) {
         PrimmeEigenSolver<T> solver;
         std::vector<typename vbcsr::ScalarTraits<T>::real_type> ev;
         std::vector<vbcsr::DistVector<T>> evec;
 
-        solver.solve(S, nullptr, &zt_, 1, primme_largest, options_.spectrum_tol,
-                     ev, evec, false, PreconditionerType::Symmetric);
+        solver.solve_op(S, static_cast<SpinFactoredMatrix<T>*>(nullptr), &zt_, 1, primme_largest,
+                        options_.spectrum_tol, ev, evec, false, PreconditionerType::Symmetric);
         if (ev.empty()) throw std::runtime_error("MetricSampler: largest eigenvalue of W failed");
         w_max_ = static_cast<double>(ev.front());
 
         ev.clear();
         evec.clear();
-        solver.solve(S, nullptr, &zt_, 1, primme_smallest, options_.spectrum_tol,
-                     ev, evec, false, PreconditionerType::Symmetric);
+        solver.solve_op(S, static_cast<SpinFactoredMatrix<T>*>(nullptr), &zt_, 1, primme_smallest,
+                        options_.spectrum_tol, ev, evec, false, PreconditionerType::Symmetric);
         if (ev.empty()) throw std::runtime_error("MetricSampler: smallest eigenvalue of W failed");
         w_min_ = static_cast<double>(ev.front());
 
@@ -164,8 +185,13 @@ class MetricSampler {
     }
 
     MetricSamplerOptions options_;
+    // Views of plain S and Zt when built from plain matrices; declared first so
+    // they outlive what borrows them.
+    std::unique_ptr<SpinFactoredMatrix<T>> s_owned_;
+    std::unique_ptr<SpinFactoredMatrix<T>> zt_owned_;
+    SpinFactoredMatrix<T>* s_ = nullptr;
     ISQRTMPreconditioner<T> zt_;
-    SymPrecondMat<Matrix, ISQRTMPreconditioner<T>, T> w_;
+    SymPrecondMat<SpinFactoredMatrix<T>, ISQRTMPreconditioner<T>, T> w_;
     double w_min_ = 0.0;
     double w_max_ = 0.0;
     double q_lo_ = 0.0;

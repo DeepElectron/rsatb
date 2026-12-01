@@ -96,7 +96,7 @@ struct BoundsKPointView {
     // Non-const because PrimmeEigenSolver::solve takes a mutable reference;
     // the estimate itself does not modify the operator.
     Matrix* hamiltonian = nullptr;
-    Matrix* overlap = nullptr;                 // null for an orthogonal basis
+    rsatb::calc::SpinFactoredMatrix<Scalar>* overlap = nullptr;  // null for an orthogonal basis
     Preconditioner* preconditioner = nullptr;  // null when none was built
     // Identifier per owned block that survives repartitioning -- for atomic
     // data, the atom's input index. Keys the solver's pinned starting vector,
@@ -328,7 +328,12 @@ inline void ExtremalEigenvalues(const BoundsKPointView& view,
     }
 
     if (detail::DistributionDefeatsPrimme(*view.hamiltonian->graph)) {
-        detail::DenseExtremalEigenvalues(*view.hamiltonian, view.overlap, emin, emax);
+        // The dense route is for systems too small to distribute, so the
+        // explicit overlap it gathers costs nothing worth saving.
+        using Explicit = vbcsr::BlockSpMat<std::complex<double>>;
+        std::unique_ptr<Explicit> explicit_overlap;
+        if (view.overlap) explicit_overlap = std::make_unique<Explicit>(view.overlap->Expanded());
+        detail::DenseExtremalEigenvalues(*view.hamiltonian, explicit_overlap.get(), emin, emax);
         return;
     }
 
@@ -376,11 +381,11 @@ inline void ExtremalEigenvalues(const BoundsKPointView& view,
     start.set_random(/*seed=*/2, /*normalize=*/true, view.stable_block_ids);
     const int rank0 = view.hamiltonian->graph->rank;
     try {
-        esolver.solve(*view.hamiltonian, view.overlap, view.preconditioner, 1, primme_smallest,
-                      1e-3, evals_min, evecs, verbose, pc_type, options.max_matvecs, &start);
+        esolver.solve_op(*view.hamiltonian, view.overlap, view.preconditioner, 1, primme_smallest,
+                         1e-3, evals_min, evecs, verbose, pc_type, options.max_matvecs, &start);
         const auto stats_min = esolver.last_stats;
-        esolver.solve(*view.hamiltonian, view.overlap, view.preconditioner, 1, primme_largest,
-                      1e-3, evals_max, evecs, verbose, pc_type, options.max_matvecs, &start);
+        esolver.solve_op(*view.hamiltonian, view.overlap, view.preconditioner, 1, primme_largest,
+                         1e-3, evals_max, evecs, verbose, pc_type, options.max_matvecs, &start);
         if (verbose && rank0 == 0) {
             const auto& stats_max = esolver.last_stats;
             std::cout << "spectral_bounds: k " << KPointToString(view.kpoint) << " emin "

@@ -505,6 +505,11 @@ if(RSATB_BUILD_TESTS)
     target_link_libraries(test_rsatb PRIVATE ${RSATB_LINK_LIBS} GTest::gtest)
 
     # Executable: test_fftcheb_transport
+    # Executable: test_spin_factored - spinor matrices stored at spatial size
+    add_executable(test_spin_factored calc/test/test_spin_factored.cpp $<TARGET_OBJECTS:backend>)
+    target_include_directories(test_spin_factored PRIVATE ${RSATB_INCLUDE_DIRS} calc)
+    target_link_libraries(test_spin_factored PRIVATE ${RSATB_LINK_LIBS} GTest::gtest)
+
     add_executable(test_fftcheb_transport calc/test/test_fftcheb_transport.cpp $<TARGET_OBJECTS:backend>)
     target_include_directories(test_fftcheb_transport PRIVATE ${RSATB_INCLUDE_DIRS})
     target_link_libraries(test_fftcheb_transport PRIVATE ${RSATB_LINK_LIBS} GTest::gtest)

@@ -61,6 +61,7 @@ inline std::unique_ptr<OperatorSet> BuildOperatorSet(
     sources.Validate(model.name());
 
     OperatorAssembly parts;
+    parts.spin_components = model.spin().Components();
 
     // --- H(R): always the model, always now.
     parts.hamiltonian_images = model.BuildHamiltonianImages(atomic_data);
