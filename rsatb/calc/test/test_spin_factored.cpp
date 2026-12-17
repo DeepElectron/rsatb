@@ -155,6 +155,23 @@ TEST(SpinFactoredMatrix, AnUnreducedMatrixIsTheMatrixItself) {
     EXPECT_THROW(reduced.plain(), std::runtime_error);
 }
 
+TEST(SpinFactoredMatrix, ExplicitCopiesOnlyWhatIsReduced) {
+    Problem p;
+    std::unique_ptr<Matrix> holder;
+    Factored plain = Factored::Borrowing(*p.spinor);
+    EXPECT_EQ(&plain.Explicit(holder), p.spinor.get());
+    EXPECT_EQ(holder, nullptr) << "an unreduced matrix must not be copied";
+
+    Factored reduced = Factored::FromSpinDiagonal(*p.spinor);
+    Matrix& full = reduced.Explicit(holder);
+    EXPECT_EQ(&full, holder.get());
+    vbcsr::DistVector<Scalar> x(p.graph.get()), want(p.graph.get()), got(p.graph.get());
+    x.set_random(5);
+    p.spinor->mult(x, want);
+    full.mult(x, got);
+    EXPECT_LT(MaxDiff(want, got), 1e-13);
+}
+
 TEST(DistMultiVector, AdoptedBuffersAreCheckedAndReturned) {
     Problem p;
     vbcsr::DistMultiVector<Scalar> X(p.graph.get(), 3);

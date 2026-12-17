@@ -229,6 +229,7 @@ def build_options(config: dict, model) -> Any:
     return SetupOptions(
         kpoints=build_kpoints(config.get("kpoints", [[0.0, 0.0, 0.0]])),
         nsamples=config.get("nsamples", 1),
+        sample_seed=config.get("sample_seed", 20240917),
         compute_bounds=not fixed,
         energy_bounds=list(bounds["energy"]) if fixed else None,
         bounds_zero_tol=bounds.get("zero_tol", 1e-12),

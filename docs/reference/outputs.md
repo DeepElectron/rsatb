@@ -176,6 +176,10 @@ fragment correction (`fragment_buffer > 0`), also `n_fragments`,
 | `extinction_coefficient` | `(n_k, nt+1, 6)` | $\kappa = \operatorname{Im}\sqrt{\varepsilon}$ |
 | `absorption_coefficient` | `(n_k, nt+1, 6)` | $\alpha = 2\omega\kappa/c$, cm⁻¹ |
 
+Scalar: `negative_depth`, the largest negative value of the diagonal
+$\operatorname{Re}\sigma$ (averaged over k-points) as a fraction of its peak.
+Above about 0.01 it is sampling noise; increase `run.nsamples`.
+
 ## Dynamics and quantum geometry
 
 ### `msd` { #msd }

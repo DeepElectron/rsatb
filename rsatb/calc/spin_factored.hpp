@@ -163,6 +163,15 @@ public:
         return out;
     }
 
+    /// The full matrix on `graph` for a caller that needs one explicitly: the
+    /// stored matrix itself when it is not reduced -- nothing is copied -- and
+    /// otherwise Expanded(), kept in `holder`, which must outlive the result.
+    Matrix& Explicit(std::unique_ptr<Matrix>& holder) {
+        if (components_ == 1) return *stored_;
+        holder = std::make_unique<Matrix>(Expanded());
+        return *holder;
+    }
+
     void mult(Vector& x, Vector& y) {
         if (components_ == 1) return stored_->mult(x, y);
         ApplyToVector(x, y, false);

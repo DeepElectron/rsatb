@@ -644,13 +644,10 @@ PYBIND11_MODULE(_rsatb, m) {
              if (ops == nullptr) throw std::runtime_error("operators not set up");
              vbcsr::BlockSpMat<std::complex<double>>* M = nullptr;
              // S may be held at spatial size; a dump writes the full matrix.
-             std::unique_ptr<vbcsr::BlockSpMat<std::complex<double>>> explicit_overlap;
+             std::unique_ptr<vbcsr::BlockSpMat<std::complex<double>>> expanded;
              if (which == "H") M = ops->hamiltonian_k(k_idx);
              else if (which == "S") {
-                 if (auto* s = ops->overlap_k(k_idx)) {
-                     explicit_overlap = std::make_unique<vbcsr::BlockSpMat<std::complex<double>>>(s->Expanded());
-                     M = explicit_overlap.get();
-                 }
+                 if (auto* s = ops->overlap_k(k_idx)) M = &s->Explicit(expanded);
              }
              else {
                  const auto& vt = ops->velocity_state(k_idx);
