@@ -25,6 +25,8 @@ class Result:
         self.scalars: Dict[str, Any] = {}
         self.seconds = 0.0
         self.file = ""
+        # What the reader should know before using the numbers; printed.
+        self.warnings: List[str] = []
         # True when every rank holds a different piece of the arrays and must
         # write its own file. The alternative -- gathering to rank 0 -- is
         # what the compact grid layout exists to avoid, so a distributed
@@ -136,6 +138,38 @@ def _energy_bounds(calc, task, options, result):
     result.scalars["emax"] = float(emax)
 
 
+# Re sigma_aa below minus this fraction of its peak is sampling noise. An exact
+# result also dips below zero near an absorption edge, from the finite time
+# window, but by less than 1% of the peak (0.7% at most on MoS2 tubes
+# diagonalized exactly, against 7-33% for one random vector on 1836 orbitals).
+_NEGATIVE_AC_TOLERANCE = 0.02
+
+
+def negative_ac_depth(sigma) -> float:
+    """Returns how far Re sigma_aa falls below zero, relative to its peak.
+
+    The absorptive part of a diagonal conductivity is never negative, but its
+    stochastic estimate is so only on average, which makes a negative value a
+    direct sign of too few random vectors.
+
+    Args:
+        sigma: (n_k, n_omega, 6) conductivity; components xx, xy, xz, yy, yz, zz.
+
+    Returns:
+        The largest of -min/max over xx, yy and zz of the k-average; 0 if none
+        is negative.
+    """
+    import numpy as np
+
+    depth = 0.0
+    for component in (0, 3, 5):
+        values = np.real(sigma[..., component]).mean(axis=0)
+        peak = np.abs(values).max()
+        if peak > 0.0:
+            depth = max(depth, float(-values.min() / peak))
+    return depth
+
+
 def _ac(calc, task, options, result):
     import numpy as np
 
@@ -145,6 +179,13 @@ def _ac(calc, task, options, result):
     n_k = _n_kpoint(options)
     result.arrays["omega_cm1"] = np.asarray(omega)
     result.arrays["sigma"] = np.asarray(sigma).reshape(n_k, task["nt"] + 1, 6)
+    depth = negative_ac_depth(result.arrays["sigma"])
+    result.scalars["negative_depth"] = depth
+    if depth > _NEGATIVE_AC_TOLERANCE:
+        result.warnings.append(
+            "Re sigma is negative by up to {:.0f}% of its peak. This is sampling noise: "
+            "increase run.nsamples (now {}). Changing n_kpm or nt does not reduce it".format(
+                100.0 * depth, options.nsamples))
     for name, values in properties.items():
         result.arrays[name] = np.asarray(values).reshape(n_k, task["nt"] + 1, 6)
 
@@ -256,6 +297,8 @@ def run_tasks(calc, tasks: List[dict], options, log=None, on_task_done=None) -> 
         result.seconds = time.time() - started
         if log:
             log("        \u2713 {}".format(format_duration(result.seconds)))
+            for warning in result.warnings:
+                log("        warning: {}".format(warning))
         results.append(result)
         if on_task_done is not None:
             on_task_done(result)
