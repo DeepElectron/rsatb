@@ -381,7 +381,7 @@ TEST(OperatorSetTest, ManualArtifactsBuildCachedVelocityLazily) {
     auto* sk_second = operators->overlap_k(0);
     ASSERT_EQ(sk_first, sk_second);
     ASSERT_NE(sk_first, nullptr);
-    EXPECT_EQ(first_block_value(*sk_first), std::complex<double>(1.5, 0.0));
+    EXPECT_EQ(first_block_value(sk_first->plain()), std::complex<double>(1.5, 0.0));
 
     const auto& velocity_first = operators->velocity_state(0);
     const auto& velocity_second = operators->velocity_state(0);

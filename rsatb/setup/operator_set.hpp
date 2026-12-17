@@ -17,6 +17,7 @@
 #include "../utils/profile.hpp"
 #include "../calc/cheby.hpp"
 #include "../calc/preconditioner.hpp"
+#include "../calc/spin_factored.hpp"
 #include "../calc/eigen.hpp"
 #include "../model/setup.hpp"
 #include "../operator/builders.hpp"
@@ -78,6 +79,8 @@ struct OperatorAssembly {
     std::unique_ptr<ImageContainer<double>> overlap_images;
     VelocityBuilder velocity_builder;
     PositionBuilder position_builder;
+    /// 2 for a spinor basis: its overlap is S (x) I2 and is held at spatial size.
+    int spin_components = 1;
 };
 
 class OperatorSet {
@@ -105,6 +108,7 @@ public:
         set->overlap_images_ = std::move(parts.overlap_images);
         set->velocity_builder_ = std::move(parts.velocity_builder);
         set->position_builder_ = std::move(parts.position_builder);
+        set->spin_components_ = parts.spin_components;
         set->initialize(options, runtime);
         return set;
     }
@@ -112,12 +116,14 @@ public:
     using Scalar = std::complex<double>;
     using Matrix = BlockSpMat<Scalar>;
     using Preconditioner = rsatb::calc::Preconditioner<Scalar>;
+    /// S(k) in the form it is applied: at spatial size for a spinor basis.
+    using Overlap = rsatb::calc::SpinFactoredMatrix<Scalar>;
 
     struct KPointOperatorState {
         int k_idx = -1;
         std::vector<double> kpoint;
         std::unique_ptr<Matrix> hamiltonian;
-        std::unique_ptr<Matrix> overlap;
+        std::unique_ptr<Overlap> overlap;
         std::unique_ptr<Preconditioner> preconditioner;
         std::unique_ptr<VelocityTriplet> velocity;
         std::unique_ptr<PositionTriplet> position;
@@ -219,7 +225,7 @@ public:
         return (state == nullptr) ? nullptr : state->hamiltonian.get();
     }
 
-    Matrix* overlap_k(int k_idx) {
+    Overlap* overlap_k(int k_idx) {
         auto* state = try_kpoint_state(k_idx);
         return (state == nullptr) ? nullptr : state->overlap.get();
     }
@@ -294,7 +300,13 @@ private:
             }
             if (overlap_images_) {
                 RSATB_PHASE("setup/overlap_sample_k");
-                state.overlap.reset(overlap_images_->sample_k(state.kpoint, PhaseConvention::R_AND_POSITION));
+                std::unique_ptr<Matrix> sampled(
+                    overlap_images_->sample_k(state.kpoint, PhaseConvention::R_AND_POSITION));
+                // A spinor overlap is S (x) I2: kept at spatial size, and so is
+                // the S^-1/2 built from it. The spinor-size matrix goes here.
+                state.overlap = std::make_unique<Overlap>(
+                    spin_components_ == 2 ? Overlap::FromSpinDiagonal(*sampled)
+                                          : Overlap::Owning(std::move(sampled)));
             }
             if (state.overlap) {
                 build_preconditioner(state, options.preconditioner);
@@ -356,7 +368,7 @@ private:
         KPointOperatorState& state,
         const rsatb::model::PreconditionerOptions& config
     ) {
-        Matrix* overlap = state.overlap.get();
+        Overlap* overlap = state.overlap.get();
         if (overlap == nullptr) {
             return;  // orthogonal basis: the form stays Orthogonal
         }
@@ -457,6 +469,7 @@ private:
     std::unique_ptr<ImageContainer<double>> overlap_images_;
     VelocityBuilder velocity_builder_;
     PositionBuilder position_builder_;
+    int spin_components_ = 1;
 
     std::vector<std::pair<int, std::vector<double>>> local_kpoints_;
     std::map<int, KPointOperatorState> kpoint_states_;

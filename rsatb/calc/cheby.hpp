@@ -1,6 +1,7 @@
 #ifndef RSATB_CALC_CHEBY_HPP
 #define RSATB_CALC_CHEBY_HPP
 
+#include "spin_factored.hpp"
 #include "vbcsr/core/block_csr.hpp"
 #include "vbcsr/core/dist_vector.hpp"
 #include "vbcsr/core/dist_multivector.hpp"
@@ -146,9 +147,21 @@ using op::VelocityOp;
 // undefined.
 template <typename T>
 class Chebyshev {
+    // A plain H is applied through a borrowing view held here; declared first
+    // so it exists before H binds to it.
+    std::unique_ptr<SpinFactoredMatrix<T>> h_view_;
+    std::unique_ptr<SpinFactoredMatrix<T>> s_view_;
+    static std::unique_ptr<SpinFactoredMatrix<T>> BorrowH(BlockSpMat<T>& ham) {
+        return std::make_unique<SpinFactoredMatrix<T>>(SpinFactoredMatrix<T>::Borrowing(ham));
+    }
+
 public:
-    BlockSpMat<T>& H;
-    BlockSpMat<T>* S = nullptr;
+    /// The operator the recurrence is built on, H -- or, for a metric sampler,
+    /// the overlap itself -- in whichever form it is stored.
+    SpinFactoredMatrix<T>& H;
+    /// The overlap, in whichever form it is stored (a spinor S at spatial size
+    /// is applied as S_sp (x) I2 behind the same interface).
+    SpinFactoredMatrix<T>* S = nullptr;
     Preconditioner<T>* M = nullptr;
     rsatb::calc::PreconditionerType ptype = rsatb::calc::PreconditionerType::Left;
     /// What apply_op applies. Read it instead of testing S or M: see ChebyOpForm.
@@ -165,7 +178,7 @@ public:
 
     /// Orthogonal: the recurrence iterates H itself.
     Chebyshev(BlockSpMat<T>& ham, double emin, double emax, bool verbose = false) 
-        : H(ham), S(nullptr), M(nullptr), form(ChebyOpForm::Orthogonal),
+        : h_view_(BorrowH(ham)), H(*h_view_), S(nullptr), M(nullptr), form(ChebyOpForm::Orthogonal),
           solver(1e-8, 1000, verbose) {
         set_window(emin, emax);
     }
@@ -173,7 +186,7 @@ public:
     /// Sandwich: the recurrence iterates Z^H H Z, where `pre` applies Z. S is
     /// not a parameter because this form never references it.
     Chebyshev(BlockSpMat<T>& ham, Preconditioner<T>& pre, rsatb::calc::PreconditionerType type, double emin, double emax, bool verbose = false)
-        : H(ham), S(nullptr), M(&pre), ptype(type), form(ChebyOpForm::Sandwich),
+        : h_view_(BorrowH(ham)), H(*h_view_), S(nullptr), M(&pre), ptype(type), form(ChebyOpForm::Sandwich),
           solver(1e-8, 1000, verbose) {
         if (type != rsatb::calc::PreconditionerType::Symmetric) {
             throw std::runtime_error(
@@ -185,17 +198,39 @@ public:
         set_window(emin, emax);
     }
 
+    /// Sandwich over an operator held as a SpinFactoredMatrix: Z^H A Z.
+    Chebyshev(SpinFactoredMatrix<T>& ham, Preconditioner<T>& pre, rsatb::calc::PreconditionerType type, double emin, double emax, bool verbose = false)
+        : H(ham), S(nullptr), M(&pre), ptype(type), form(ChebyOpForm::Sandwich),
+          solver(1e-8, 1000, verbose) {
+        if (type != rsatb::calc::PreconditionerType::Symmetric) {
+            throw std::runtime_error("Chebyshev: the Z^H A Z sandwich needs a Symmetric preconditioner.");
+        }
+        set_window(emin, emax);
+    }
+
     /// Solve: the recurrence iterates S^-1 H, one unpreconditioned CG per matvec.
-    Chebyshev(BlockSpMat<T>& ham, BlockSpMat<T>& ovp, double emin, double emax, bool verbose = false) 
-        : H(ham), S(&ovp), M(nullptr), form(ChebyOpForm::Solve),
+    Chebyshev(BlockSpMat<T>& ham, BlockSpMat<T>& ovp, double emin, double emax, bool verbose = false)
+        : h_view_(BorrowH(ham)), H(*h_view_), S(Borrow(ovp)), M(nullptr), form(ChebyOpForm::Solve),
+          solver(1e-8, 1000, verbose) {
+        set_window(emin, emax);
+    }
+
+    Chebyshev(BlockSpMat<T>& ham, SpinFactoredMatrix<T>& ovp, double emin, double emax, bool verbose = false)
+        : h_view_(BorrowH(ham)), H(*h_view_), S(&ovp), M(nullptr), form(ChebyOpForm::Solve),
           solver(1e-8, 1000, verbose) {
         set_window(emin, emax);
     }
 
     /// Solve, with `pre` preconditioning the inner CG (`type` governs that
     /// solve only -- it does not change which operator is iterated).
-    Chebyshev(BlockSpMat<T>& ham, BlockSpMat<T>& ovp, Preconditioner<T>& pre, rsatb::calc::PreconditionerType type, double emin, double emax, bool verbose = false) 
-        : H(ham), S(&ovp), M(&pre), ptype(type), form(ChebyOpForm::Solve),
+    Chebyshev(BlockSpMat<T>& ham, BlockSpMat<T>& ovp, Preconditioner<T>& pre, rsatb::calc::PreconditionerType type, double emin, double emax, bool verbose = false)
+        : h_view_(BorrowH(ham)), H(*h_view_), S(Borrow(ovp)), M(&pre), ptype(type), form(ChebyOpForm::Solve),
+          solver(1e-8, 1000, verbose) {
+        set_window(emin, emax);
+    }
+
+    Chebyshev(BlockSpMat<T>& ham, SpinFactoredMatrix<T>& ovp, Preconditioner<T>& pre, rsatb::calc::PreconditionerType type, double emin, double emax, bool verbose = false)
+        : h_view_(BorrowH(ham)), H(*h_view_), S(&ovp), M(&pre), ptype(type), form(ChebyOpForm::Solve),
           solver(1e-8, 1000, verbose) {
         set_window(emin, emax);
     }
@@ -596,8 +631,8 @@ private:
     /// There is no adjoint counterpart on purpose: A^H = A for every matrix
     /// this class applies, so mult_adjoint would buy nothing and cost the
     /// thread scaling measured in the ChebyMode note.
-    template <typename VectorType>
-    static void mult_by(BlockSpMat<T>& A, const VectorType& in, VectorType& out) {
+    template <typename MatrixType, typename VectorType>
+    static void mult_by(MatrixType& A, const VectorType& in, VectorType& out) {
         if constexpr (std::is_same_v<VectorType, DistMultiVector<T>>) {
             A.mult_dense(const_cast<VectorType&>(in), out);
         } else {
@@ -659,6 +694,13 @@ private:
             if (!slot) slot = std::make_unique<DistVector<T>>(like.graph);
             return *slot;
         }
+    }
+
+    /// A plain overlap is applied through a borrowing view held in s_view_,
+    /// which is declared before S so that it exists when S is initialised.
+    SpinFactoredMatrix<T>* Borrow(BlockSpMat<T>& ovp) {
+        s_view_ = std::make_unique<SpinFactoredMatrix<T>>(SpinFactoredMatrix<T>::Borrowing(ovp));
+        return s_view_.get();
     }
 
     std::unique_ptr<DistVector<T>> v_tmp, v_t0, v_t1, v_t2, v_dual_tmp;

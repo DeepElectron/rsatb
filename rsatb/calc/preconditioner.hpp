@@ -1,6 +1,7 @@
 #ifndef RSATB_CALC_PRECONDITIONER_HPP
 #define RSATB_CALC_PRECONDITIONER_HPP
 
+#include "spin_factored.hpp"
 #include "vbcsr/core/block_csr.hpp"
 #include "vbcsr/core/dist_vector.hpp"
 #include "vbcsr/core/dist_multivector.hpp"
@@ -182,22 +183,29 @@ public:
     /// Z^H H Z sandwich, it silently replaces the spectrum -- the same silicon
     /// cell reported spectral bounds of (-737, 9230) eV instead of (-6.3, 208).
     ISQRTMPreconditioner(BlockSpMat<T>& S, int max_iter = 10, double tol = 1e-5,
-                         double sptol = 1e-5, bool verbose = false)
-        : owned_(std::make_unique<BlockSpMat<T>>(S.graph)), factor_(owned_.get()) {
-        InverseSqrtOptions options;
-        options.tol = tol;
-        options.sptol = sptol;
-        options.maxit = max_iter;
-        inverse_sqrt(S, owned_.get(), options, verbose, &report_);
+                         double sptol = 1e-5, bool verbose = false) {
+        auto view = SpinFactoredMatrix<T>::Borrowing(S);
+        Build(view, max_iter, tol, sptol, verbose);
+    }
+
+    /// Computes S^{-1/2} in the form S is stored in: for a spinor overlap held
+    /// at spatial size, Z_sp (x) I2 from S_sp alone, which is exact.
+    ISQRTMPreconditioner(SpinFactoredMatrix<T>& S, int max_iter = 10, double tol = 1e-5,
+                         double sptol = 1e-5, bool verbose = false) {
+        Build(S, max_iter, tol, sptol, verbose);
     }
 
     /// Borrows a factor owned elsewhere, which must outlive this.
     explicit ISQRTMPreconditioner(BlockSpMat<T>& factor, BorrowFactor)
-        : owned_(nullptr), factor_(&factor) {}
+        : owned_(std::make_unique<SpinFactoredMatrix<T>>(SpinFactoredMatrix<T>::Borrowing(factor))),
+          factor_(owned_.get()), computed_(false) {}
+
+    explicit ISQRTMPreconditioner(SpinFactoredMatrix<T>& factor, BorrowFactor)
+        : factor_(&factor), computed_(false) {}
 
     /// The factor being applied, owned or borrowed.
-    BlockSpMat<T>& factor() { return *factor_; }
-    const BlockSpMat<T>& factor() const { return *factor_; }
+    SpinFactoredMatrix<T>& factor() { return *factor_; }
+    const SpinFactoredMatrix<T>& factor() const { return *factor_; }
 
     /// What the Newton-Schulz iteration reported, or a default-constructed
     /// report (converged == false, residuals 0) for a borrowed factor, whose
@@ -206,7 +214,7 @@ public:
 
     /// True when this object computed the factor itself, so `report()` is a
     /// measurement rather than a placeholder.
-    bool owns_factor() const { return owned_ != nullptr; }
+    bool owns_factor() const { return computed_; }
 
     PreconditionerType get_type() const override { return PreconditionerType::Symmetric; }
 
@@ -227,15 +235,31 @@ public:
     }
 
 private:
-    // Null when borrowing. A BlockSpMat member cannot express "no matrix":
-    // it has no default constructor, and constructing one from a graph is not
-    // a cheap placeholder -- it allocates and first-touches value pages for the
-    // graph's whole sparsity pattern, which on a large overlap is hundreds of
-    // megabytes of resident memory that the borrowing case would never read.
-    // Indirection also keeps the factor address stable if this object is moved,
-    // which a member held by value would not.
-    std::unique_ptr<BlockSpMat<T>> owned_;
-    BlockSpMat<T>* factor_;  // -> *owned_, or the caller's
+    /// The S^-1/2 iteration measures blocks by their Frobenius norm, and a block
+    /// of M (x) I_c has sqrt(c) times the norm of M's. So on a reduced S it runs
+    /// with tol and sptol divided by sqrt(c) -- the decisions the full-size
+    /// iteration would take -- and reports its residual multiplied back.
+    void Build(SpinFactoredMatrix<T>& S, int max_iter, double tol, double sptol, bool verbose) {
+        const double scale = std::sqrt(static_cast<double>(S.spin_components()));
+        InverseSqrtOptions options;
+        options.tol = tol / scale;
+        options.sptol = sptol / scale;
+        options.maxit = max_iter;
+        auto z = std::make_unique<BlockSpMat<T>>(S.stored().graph);
+        inverse_sqrt(S.stored(), z.get(), options, verbose, &report_);
+        report_.residual *= scale;
+        owned_ = std::make_unique<SpinFactoredMatrix<T>>(S.Derived(std::move(z)));
+        factor_ = owned_.get();
+        computed_ = true;
+    }
+
+    // Held by pointer: a BlockSpMat member cannot express "no matrix" (no
+    // default constructor, and one built from a graph allocates its whole
+    // pattern), and indirection keeps the factor's address stable if this
+    // object is moved.
+    std::unique_ptr<SpinFactoredMatrix<T>> owned_;
+    SpinFactoredMatrix<T>* factor_ = nullptr;  // -> *owned_, or the caller's
+    bool computed_ = false;
     InverseSqrtReport report_{};
 };
 

@@ -51,6 +51,14 @@ void zgesv_(const vbcsr_lapack_int* n, const vbcsr_lapack_int* nrhs, vbcsr_compl
             const vbcsr_lapack_int* ldb, vbcsr_lapack_int* info);
 }
 
+// The overlap as an explicit matrix, or null for an orthogonal basis. These
+// systems are spatial, so S(k) is the matrix itself (SpinFactoredMatrix::plain).
+template <typename Ops>
+vbcsr::BlockSpMat<std::complex<double>>* plain_overlap(Ops&& ops, int k) {
+    auto* s = ops->overlap_k(k);
+    return s == nullptr ? nullptr : &s->plain();
+}
+
 namespace {
 
 constexpr double kTRK = 3.80998212;  // hbar^2 / 2 m_e, eV Angstrom^2
@@ -295,7 +303,7 @@ bool lcao_fsum_lock() {
     double diag_worst = 0.0, diag_scale = 0.0;
     for (int kidx = 0; kidx < ngrid; ++kidx) {
         Matrix* H = ops->hamiltonian_k(kidx);
-        Matrix* S = ops->overlap_k(kidx);
+        Matrix* S = plain_overlap(ops, kidx);
         const auto& axis = ops->velocity_state(kidx).x;
         if (!axis.composite()) {
             std::printf("LCAO velocity is not the composite commutator; wiring is wrong\n");
@@ -322,11 +330,11 @@ bool lcao_fsum_lock() {
             std::vector<double> Ep, Em;
             {
                 auto A = densify(*ops->hamiltonian_k(idx_plus), n);
-                auto B = densify(*ops->overlap_k(idx_plus), n);
+                auto B = densify(*plain_overlap(ops, idx_plus), n);
                 std::vector<cd> Cp;
                 gen_eig(A, B, n, Ep, Cp);
                 A = densify(*ops->hamiltonian_k(idx_plus + 1), n);
-                B = densify(*ops->overlap_k(idx_plus + 1), n);
+                B = densify(*plain_overlap(ops, idx_plus + 1), n);
                 gen_eig(A, B, n, Em, Cp);
             }
             for (int i = 0; i < n; ++i) {
@@ -346,7 +354,7 @@ bool lcao_fsum_lock() {
     // reproduce the dense reference S^-1 V x column by column.
     {
         Matrix* H = ops->hamiltonian_k(0);
-        Matrix* S = ops->overlap_k(0);
+        Matrix* S = plain_overlap(ops, 0);
         const auto& axis = ops->velocity_state(0).x;
         const int n = H->graph->global_scalar_rows();
         const size_t N = static_cast<size_t>(n);

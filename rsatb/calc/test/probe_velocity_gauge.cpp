@@ -62,6 +62,14 @@ void zgesv_(const vbcsr_lapack_int* n, const vbcsr_lapack_int* nrhs, vbcsr_compl
             const vbcsr_lapack_int* ldb, vbcsr_lapack_int* info);
 }
 
+// The overlap as an explicit matrix, or null for an orthogonal basis. These
+// systems are spatial, so S(k) is the matrix itself (SpinFactoredMatrix::plain).
+template <typename Ops>
+vbcsr::BlockSpMat<std::complex<double>>* plain_overlap(Ops&& ops, int k) {
+    auto* s = ops->overlap_k(k);
+    return s == nullptr ? nullptr : &s->plain();
+}
+
 namespace {
 
 constexpr double kTRK = 3.80998212;  // hbar^2 / 2 m_e, in eV * Angstrom^2
@@ -643,7 +651,7 @@ void sk_band_velocity(bool with_overlap, bool triclinic = false) {
     auto S1 = img_S ? bond_moment_at_k(*ad, *img_S, kAxis, kGeneralK) : nullptr;
 
     Matrix* H = ops->hamiltonian_k(0);
-    Matrix* S = with_overlap ? ops->overlap_k(0) : nullptr;
+    Matrix* S = with_overlap ? plain_overlap(ops, 0) : nullptr;
     const int n = H->graph->global_scalar_rows();
 
     // A non-orthogonal Slater-Koster model declares no velocity at all
@@ -652,8 +660,8 @@ void sk_band_velocity(bool with_overlap, bool triclinic = false) {
     Matrix* V = nullptr;
     if (!with_overlap) V = ops->velocity_state(0).x.matrix.get();
 
-    const auto Ep = spectrum(ops->hamiltonian_k(1), with_overlap ? ops->overlap_k(1) : nullptr, n);
-    const auto Em = spectrum(ops->hamiltonian_k(2), with_overlap ? ops->overlap_k(2) : nullptr, n);
+    const auto Ep = spectrum(ops->hamiltonian_k(1), with_overlap ? plain_overlap(ops, 1) : nullptr, n);
+    const auto Em = spectrum(ops->hamiltonian_k(2), with_overlap ? plain_overlap(ops, 2) : nullptr, n);
 
     const char* title;
     if (triclinic)
@@ -701,14 +709,14 @@ void lcao_band_velocity(double kscale) {
     auto S1 = bond_moment_at_k(*ad, *img_S, kAxis, kbase);
 
     Matrix* H = ops->hamiltonian_k(0);
-    Matrix* S = ops->overlap_k(0);
+    Matrix* S = plain_overlap(ops, 0);
     auto Vt = model->BuildVelocity(*ad, kbase);       // route (a): op2c explicit
     auto VtG = model->BuildVelocity(*ad, kG);
     Matrix* V = Vt->x.matrix.get();
     const int n = H->graph->global_scalar_rows();
 
-    const auto Ep = spectrum(ops->hamiltonian_k(1), ops->overlap_k(1), n);
-    const auto Em = spectrum(ops->hamiltonian_k(2), ops->overlap_k(2), n);
+    const auto Ep = spectrum(ops->hamiltonian_k(1), plain_overlap(ops, 1), n);
+    const auto Em = spectrum(ops->hamiltonian_k(2), plain_overlap(ops, 2), n);
 
     // PROVENANCE. op2c computes S from its own orbital integrals, but the
     // fixture also ships overlaps.h5 -- the overlap that came WITH the
@@ -769,7 +777,7 @@ void lcao_band_velocity(double kscale) {
         Matrix* XGk = ops->position_state(3).x.matrix.get();
         if (X0k && XGk)
             std::printf("  same law, LCAO position operator X: %.3e   overlap S: %.3e\n",
-                        rotated_matches(XGk, X0k), rotated_matches(ops->overlap_k(3), S));
+                        rotated_matches(XGk, X0k), rotated_matches(plain_overlap(ops, 3), S));
     }
 
     const auto gauge = atomic_gauge(*ad, H->graph, kbase, n);
@@ -1327,7 +1335,7 @@ void lcao_spectral_dump(int nk, const char* outfile) {
     const int nkpt = static_cast<int>(opt.kpoints.size());
     for (int kidx = 0; kidx < nkpt; ++kidx) {
         Matrix* H = ops->hamiltonian_k(kidx);
-        Matrix* S = ops->overlap_k(kidx);
+        Matrix* S = plain_overlap(ops, kidx);
         auto Vat = model->BuildVelocity(*ad, opt.kpoints[kidx]);  // route (a): op2c
         Matrix* Va = Vat->x.matrix.get();
         Matrix* X0 = ops->position_state(kidx).x.matrix.get();
@@ -1446,7 +1454,7 @@ int main(int argc, char** argv) {
     auto S1m = rsatb::op::BuildLatticeMomentAxis(*ad, *img_S, 0);
 
     Matrix* H = ops->hamiltonian_k(0);
-    Matrix* S = ops->overlap_k(0);
+    Matrix* S = plain_overlap(ops, 0);
     auto Vxt = model->BuildVelocity(*ad, kpoints[0]);  // route (a): op2c explicit
     Matrix* Vx = Vxt->x.matrix.get();
     Matrix* Xx = ops->position_state(0).x.matrix.get();

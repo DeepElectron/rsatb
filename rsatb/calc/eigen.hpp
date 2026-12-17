@@ -6,6 +6,8 @@
 #include "vbcsr/core/dist_multivector.hpp"
 #include "vbcsr/core/scalar_traits.hpp"
 #include "solver.hpp" // For LinearSolver
+#include "spin_factored.hpp"
+#include <functional>
 #include <vector>
 #include <iostream>
 #include <memory>
@@ -42,8 +44,10 @@ public:
 
     // Context to pass to PRIMME callbacks
     struct Context {
-        BlockSpMat<T>* H = nullptr;
-        BlockSpMat<T>* S = nullptr;
+        // H as its product with a block of vectors, so any operator with
+        // mult_dense serves; S in the form the operator set stores it.
+        std::function<void(DistMultiVector<T>&, DistMultiVector<T>&)> h_mult;
+        SpinFactoredMatrix<T>* S = nullptr;
         Preconditioner<T>* M = nullptr;
         LinearSolver<T>* solver = nullptr; // For S inversion
         PreconditionerType pc_type = PreconditionerType::Left; // For composed operator
@@ -67,19 +71,39 @@ public:
     //    - Left: M H x = lambda x
     //    - Right: H M x = lambda x
     //    - Symmetric: M H M x = lambda x
-    void solve(BlockSpMat<T>& H, 
-               BlockSpMat<T>* S = nullptr, 
-               Preconditioner<T>* M = nullptr, 
-               int num_eigenvalues = 1, 
-               primme_target target = primme_largest, 
-               double tol = 1e-6, 
-               std::vector<Real>& evalues = {}, 
+    void solve(BlockSpMat<T>& H,
+               BlockSpMat<T>* S = nullptr,
+               Preconditioner<T>* M = nullptr,
+               int num_eigenvalues = 1,
+               primme_target target = primme_largest,
+               double tol = 1e-6,
+               std::vector<Real>& evalues = {},
                std::vector<DistVector<T>>& evectors = {},
                bool verbose = false,
                PreconditionerType pc_type = PreconditionerType::Left,
                int max_matvecs = 0,
                const DistVector<T>* initial = nullptr) {
-        
+        std::unique_ptr<SpinFactoredMatrix<T>> view;
+        if (S) view = std::make_unique<SpinFactoredMatrix<T>>(SpinFactoredMatrix<T>::Borrowing(*S));
+        solve_op(H, view.get(), M, num_eigenvalues, target, tol, evalues, evectors, verbose,
+                 pc_type, max_matvecs, initial);
+    }
+
+    /// solve() for any H with mult_dense and an overlap in its stored form.
+    template <typename HMatrix>
+    void solve_op(HMatrix& H,
+                  SpinFactoredMatrix<T>* S,
+                  Preconditioner<T>* M,
+                  int num_eigenvalues,
+                  primme_target target,
+                  double tol,
+                  std::vector<Real>& evalues,
+                  std::vector<DistVector<T>>& evectors,
+                  bool verbose = false,
+                  PreconditionerType pc_type = PreconditionerType::Left,
+                  int max_matvecs = 0,
+                  const DistVector<T>* initial = nullptr) {
+
         DistGraph* graph = H.graph;
         const bool mpi_ready = comm_is_usable(graph->comm);
         int n_local = 0;
@@ -118,7 +142,7 @@ public:
         
         // Setup Context
         Context ctx;
-        ctx.H = &H;
+        ctx.h_mult = [&H](DistMultiVector<T>& x, DistMultiVector<T>& y) { H.mult_dense(x, y); };
         ctx.S = S;
         ctx.M = M;
         ctx.graph = graph;
@@ -326,7 +350,7 @@ private:
             ctx->tmp_mv_out = std::make_unique<DistMultiVector<T>>(ctx->graph, bs);
         }
         
-        ctx->H->mult_dense(*ctx->tmp_mv_in, *ctx->tmp_mv_out);
+        ctx->h_mult(*ctx->tmp_mv_in, *ctx->tmp_mv_out);
         
         copy_out(ctx, y, bs, ctx->tmp_mv_out);
         *ierr = 0;
@@ -347,16 +371,16 @@ private:
         
         if (ctx->pc_type == PreconditionerType::Left) {
             // y = M * H * x
-            ctx->H->mult_dense(*ctx->tmp_mv_in, *ctx->tmp_mv_aux); // aux = H * x
+            ctx->h_mult(*ctx->tmp_mv_in, *ctx->tmp_mv_aux); // aux = H * x
             ctx->M->apply(*ctx->tmp_mv_aux, *ctx->tmp_mv_out);     // out = M * aux
         } else if (ctx->pc_type == PreconditionerType::Right) {
             // y = H * M * x
             ctx->M->apply(*ctx->tmp_mv_in, *ctx->tmp_mv_aux);      // aux = M * x
-            ctx->H->mult_dense(*ctx->tmp_mv_aux, *ctx->tmp_mv_out); // out = H * aux
+            ctx->h_mult(*ctx->tmp_mv_aux, *ctx->tmp_mv_out); // out = H * aux
         } else if (ctx->pc_type == PreconditionerType::Symmetric) {
             // y = M * H * M * x
             ctx->M->apply(*ctx->tmp_mv_in, *ctx->tmp_mv_out);      // out = M * x (reuse out as temp)
-            ctx->H->mult_dense(*ctx->tmp_mv_out, *ctx->tmp_mv_aux); // aux = H * out
+            ctx->h_mult(*ctx->tmp_mv_out, *ctx->tmp_mv_aux); // aux = H * out
             ctx->M->apply_adjoint(*ctx->tmp_mv_aux, *ctx->tmp_mv_out);     // out = M * aux
         }
         

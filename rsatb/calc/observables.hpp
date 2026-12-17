@@ -182,7 +182,7 @@ struct ObservableContext {
     std::unique_ptr<Chebyshev<ObservableScalar>> MakeChebyshev(
         const setup::OperatorSet::KPointOperatorState& state) const {
         Matrix* hk = state.hamiltonian.get();
-        Matrix* sk = state.overlap.get();
+        auto* sk = state.overlap.get();
         auto* preconditioner = state.preconditioner.get();
         const auto& ops = RequireOperators();
 
@@ -1460,7 +1460,7 @@ inline GammaPencil PeelGammaPencil(const ObservableContext& context, const std::
                 "materialized at this k-point.");
         }
         out.s = std::make_unique<vbcsr::BlockSpMat<double>>(
-            PeelGammaReal(*state.overlap, "overlap"));
+            PeelGammaReal(state.overlap->plain(), "overlap"));
     }
 
     // The S^{-1/2} factor: reuse the operator set's if it built one (its
@@ -1469,7 +1469,7 @@ inline GammaPencil PeelGammaPencil(const ObservableContext& context, const std::
     if (auto* isqrt = dynamic_cast<ISQRTMPreconditioner<ObservableScalar>*>(
             state.preconditioner.get())) {
         out.zt = std::make_unique<vbcsr::BlockSpMat<double>>(
-            PeelGammaReal(isqrt->factor(), "S^{-1/2} factor"));
+            PeelGammaReal(isqrt->factor().plain(), "S^{-1/2} factor"));
     } else if (out.s) {
         out.zt = std::make_unique<vbcsr::BlockSpMat<double>>(out.s->duplicate(true));
         inverse_sqrt(*out.s, out.zt.get(), InverseSqrtOptions{});
