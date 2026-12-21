@@ -542,6 +542,10 @@ RUN = Obj(
         "nsamples": F(_int("Number of random vectors. The statistical error falls as "
                            "1/sqrt(nsamples * N_orbital).", minimum=1),
                       default=1),
+        "sample_seed": F(_int("Seed of the random vectors. Two runs that differ only in "
+                              "the seed show the statistical error; changing the "
+                              "resolution at one seed does not.", minimum=0),
+                         default=20240917),
         "kpoints": F(KPOINTS, default=[[0.0, 0.0, 0.0]]),
         "bounds": F(BOUNDS, default={}),
         "preconditioner": F(PRECONDITIONER, default={}),

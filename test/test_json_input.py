@@ -636,6 +636,47 @@ def test_a_sheet_conductance_is_the_bulk_value_times_the_thickness(tmp_path, cap
     assert sigma["a"] == pytest.approx(sigma["abc"] * cross_section * 1e-20, rel=1e-9)
 
 
+def test_a_negative_conductivity_is_measured_against_its_peak():
+    numpy = pytest.importorskip("numpy")
+    from rsatb.inputs.tasks import negative_ac_depth
+    sigma = numpy.zeros((2, 5, 6), dtype=complex)
+    sigma[:, :, 3] = [0.0, 1.0, 10.0, 4.0, 2.0]
+    sigma[:, :, 1] = -50.0                       # xy may have either sign
+    assert negative_ac_depth(sigma) == 0.0
+    sigma[:, :, 5] = 1j * -7.0                   # so may the reactive part
+    assert negative_ac_depth(sigma) == 0.0
+    sigma[0, 1, 3], sigma[1, 1, 3] = -5.0, 1.0   # the k-average, -2 of 10, counts
+    assert negative_ac_depth(sigma) == pytest.approx(0.2)
+
+
+@pytest.mark.order(-1)
+def test_the_sample_seed_moves_the_noise_and_only_the_noise(tmp_path, capsys):
+    """Same seed, same numbers; another seed, another draw. ac warns when the noise shows."""
+    pytest.importorskip("_rsatb")
+    numpy = pytest.importorskip("numpy")
+    document = copy.deepcopy(templates.get("sktb"))
+    document["structure"]["supercell"] = [4, 4, 1]
+    document["run"]["nsamples"] = 1
+    document["tasks"] = [{"type": "ac", "nt": 40, "n_kpm": 100, "temp": 300.0, "mu": 0.0, "axis": "ab"}]
+    path = tmp_path / "input.json"
+    sigma, depth = {}, {}
+    for name, seed in (("a", 1), ("again", 1), ("b", 2)):
+        document["run"]["sample_seed"] = seed
+        document["output"] = {"dir": str(tmp_path / name)}
+        path.write_text(json.dumps(document))
+        assert main(["run", str(path)]) == 0
+        printed = capsys.readouterr()
+        sigma[name] = numpy.load(str(tmp_path / name / "ac.npz"))["sigma"]
+        summary = json.loads((tmp_path / name / "summary.json").read_text())
+        depth[name] = summary["results"][0]["scalars"]["negative_depth"]
+        assert ("This is sampling noise" in printed.out + printed.err) == (depth[name] > 0.02)
+    scale = numpy.abs(sigma["a"]).max()
+    assert numpy.abs(sigma["a"] - sigma["again"]).max() < 1e-9 * scale
+    assert numpy.abs(sigma["a"] - sigma["b"]).max() > 1e-3 * scale
+    # 32 orbitals and one vector: at least one of the draws is visibly noisy.
+    assert max(depth.values()) > 0.02
+
+
 def test_the_axis_choices_volume_is_rejected_only_at_check_time():
     """Cartesian letters and the non-cyclic 'ac' are not volume axes.
 

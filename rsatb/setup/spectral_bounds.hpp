@@ -328,12 +328,10 @@ inline void ExtremalEigenvalues(const BoundsKPointView& view,
     }
 
     if (detail::DistributionDefeatsPrimme(*view.hamiltonian->graph)) {
-        // The dense route is for systems too small to distribute, so the
-        // explicit overlap it gathers costs nothing worth saving.
-        using Explicit = vbcsr::BlockSpMat<std::complex<double>>;
-        std::unique_ptr<Explicit> explicit_overlap;
-        if (view.overlap) explicit_overlap = std::make_unique<Explicit>(view.overlap->Expanded());
-        detail::DenseExtremalEigenvalues(*view.hamiltonian, explicit_overlap.get(), emin, emax);
+        // A spinor overlap is expanded for the gather; any other is used as it is.
+        std::unique_ptr<vbcsr::BlockSpMat<std::complex<double>>> expanded;
+        detail::DenseExtremalEigenvalues(
+            *view.hamiltonian, view.overlap ? &view.overlap->Explicit(expanded) : nullptr, emin, emax);
         return;
     }
 
