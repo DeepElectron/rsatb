@@ -115,7 +115,8 @@ plugins:
         input key is documented in the Input reference, which is generated
         from the same schema `rsatb check` validates against. Agents should
         validate with `rsatb check --json` (exit 0 = valid) before `rsatb run`;
-        the JSON Schema is at /rsatb.schema.json.
+        the JSON Schema is at /rsatb.schema.json. To cite RSATB, use
+        arXiv:2612.18676.
       full_output: llms-full.txt
       preprocess: docs/hooks/llms_preprocess.py
       # Explicit, in reading order. Globs would be expanded before the hook

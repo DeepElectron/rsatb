@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://deepelectron.github.io/rsatb/"><img alt="Documentation" src="https://img.shields.io/badge/docs-deepelectron.github.io%2Frsatb-0b7f91"></a>
+  <a href="https://arxiv.org/abs/2612.18676"><img alt="arXiv:2612.18676" src="https://img.shields.io/badge/arXiv-2612.18676-b31b1b?logo=arxiv&logoColor=white"></a>
   <a href="#installation"><img alt="Python 3.9+" src="https://img.shields.io/badge/Python-%E2%89%A53.9-3776AB?logo=python&logoColor=white"></a>
   <img alt="C++17" src="https://img.shields.io/badge/C%2B%2B-17-00599C?logo=cplusplus&logoColor=white">
   <img alt="MPI + OpenMP" src="https://img.shields.io/badge/parallel-MPI%20%2B%20OpenMP-6A5ACD">
@@ -227,7 +228,19 @@ dos, energy = calculation.compute_dos(dE=0.1)
 
 ## Citation
 
-Until the accompanying paper is released, please cite the software metadata in [`CITATION.cff`](CITATION.cff). The paper citation will be added there after publication.
+If you use RSATB, please cite [arXiv:2612.18676](https://arxiv.org/abs/2612.18676):
+
+```bibtex
+@misc{zhouyin2026rsatb,
+  title         = {Electronic observables at scale from learned non-orthogonal Hamiltonians},
+  author        = {Zhouyin, Zhanghao and Rossignol, Louis and Gu, Qiangqiang and Guo, Hong},
+  year          = {2026},
+  eprint        = {2612.18676},
+  archivePrefix = {arXiv},
+  primaryClass  = {cond-mat.mtrl-sci},
+  url           = {https://arxiv.org/abs/2612.18676}
+}
+```
 
 RSATB is developed by [Zhanghao Zhouyin](https://floatingcatty.github.io/), Department of Physics, McGill University.
 [ORCID](https://orcid.org/0000-0002-0954-1650) · [Google Scholar](https://scholar.google.com/citations?user=vSMmfvUAAAAJ)

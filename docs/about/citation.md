@@ -1,5 +1,5 @@
 ---
-description: How to cite RSATB, its license, and who develops it.
+description: How to cite RSATB (arXiv:2612.18676), its license, and who develops it.
 ---
 
 <p class="rs-kicker">About</p>
@@ -7,11 +7,24 @@ description: How to cite RSATB, its license, and who develops it.
 # Citing RSATB
 
 <div class="rs-lead" markdown>
-Until the accompanying paper is published, please cite the software itself.
-The paper citation will be added here and to
-[`CITATION.cff`](https://github.com/DeepElectron/rsatb/blob/main/CITATION.cff)
-on publication.
+If you use RSATB, please cite the paper that introduces it:
+[Electronic observables at scale from learned non-orthogonal Hamiltonians](https://arxiv.org/abs/2612.18676),
+arXiv:2612.18676 (2026).
 </div>
+
+```bibtex
+@misc{zhouyin2026rsatb,
+  title         = {Electronic observables at scale from learned non-orthogonal Hamiltonians},
+  author        = {Zhouyin, Zhanghao and Rossignol, Louis and Gu, Qiangqiang and Guo, Hong},
+  year          = {2026},
+  eprint        = {2612.18676},
+  archivePrefix = {arXiv},
+  primaryClass  = {cond-mat.mtrl-sci},
+  url           = {https://arxiv.org/abs/2612.18676}
+}
+```
+
+To cite a specific version of the code as well:
 
 ```bibtex
 @software{rsatb,

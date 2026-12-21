@@ -27,8 +27,10 @@ dependencies = [
 rsatb = "rsatb.cli:main"
 
 [project.urls]
-Repository = "https://github.com/floatingCatty/rsatb"
-Issues = "https://github.com/floatingCatty/rsatb/issues"
+Documentation = "https://deepelectron.github.io/rsatb/"
+Repository = "https://github.com/DeepElectron/rsatb"
+Issues = "https://github.com/DeepElectron/rsatb/issues"
+Paper = "https://arxiv.org/abs/2612.18676"
 
 [build-system]
 requires = ["scikit-build-core>=0.8", "pybind11>=2.10", "mpi4py"]
