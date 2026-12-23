@@ -10,8 +10,9 @@ description: What every task writes to disk — array names, shapes, units — a
 A run writes into `output.dir`: one archive per task, named after the task's
 `label` (default: the task type), plus `summary.json`, the record of the run.
 `output.prefix` is added to the start of each name. MPI process 0 writes
-all files except the real-space grids of [`ldos`](#ldos) and
-[`density`](#density), which each process writes for its own grid points.
+all files except those of [`quasi_eigenstate`](#quasi_eigenstate),
+[`ldos`](#ldos) and [`density`](#density), which each process writes for its
+own orbitals or grid points.
 </div>
 
 ```text
@@ -116,6 +117,46 @@ threshold.
 
 The same scalars as `occupation`, evaluated at the chemical potential `mu`
 whose electron count matches the requested `n_electrons`.
+
+## States
+
+### `quasi_eigenstate` { #quasi_eigenstate }
+
+Each MPI process writes one file, `<prefix><label>.rank00000.npz`, …, with
+its own orbitals and k-points. With one process, one file holds everything,
+with the atoms in input order.
+
+| Array | Shape | Meaning |
+|---|---|---|
+| `coefficients` | `(n_k_own, n_E, n_samples, n_own)` | complex orbital coefficients $c$, normalized so that $c^\dagger S c = 1$ |
+| `orbital_index` | `(n_own,)` | index of each orbital in the whole basis, atoms in input order |
+| `atom_index`, `atom_orbital` | `(n_own,)` | the atom of each orbital, and its place within the atom |
+| `k_index`, `kpoint` | `(n_k_own,)`, `(n_k_own, 3)` | position in `run.kpoints`, and fractional coordinates |
+| `energy` | `(n_E,)` | requested energies, eV |
+| `energy_mean`, `energy_spread` | `(n_k, n_E, n_samples)` | mean and standard deviation of the energy in each state, eV |
+| `dos` | `(n_k, n_E, n_samples)` | norm of the state before normalization: an estimate of the DOS, in the units of `dos` |
+
+Scalars: `n_orbital`, `filter_degree`.
+
+The state in real space is
+
+$$
+\psi(\mathbf r) = \sum_{\mathbf R, j} c_j\,
+e^{-2\pi i\,\mathbf k\cdot(\mathbf R + \mathbf f_j)}\,
+\phi_j(\mathbf r - \mathbf R - \mathbf r_j),
+$$
+
+with $\mathbf R$ the lattice vectors and $\mathbf f_j$ the fractional position
+of the atom. Note the minus sign in the phase, which many codes take as plus.
+The orbitals of an atom follow the order of the basis; with an `lcao` model a
+shell runs over the real harmonics $m = -l \dots l$. In a spinor basis the two spins of an orbital are adjacent, at $2o$ and $2o+1$. To join the
+files, see [Read and plot results](../guides/results.md#states).
+
+A single state depends on the random seed. Average $|c|^2$ over several
+samples before reading it as a property of the material, or make `eta` smaller
+than the level spacing to approach one eigenstate. In a gap there are no
+states near the energy: `energy_mean` is then far from `energy`, and the run
+prints a warning.
 
 ## Real-space electronic structure
 

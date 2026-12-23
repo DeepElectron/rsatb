@@ -20,6 +20,7 @@
 #include "collocation.hpp"
 #include "dos.hpp"
 #include "pdos.hpp"
+#include "quasi_eigenstate.hpp"
 #include "rs_density.hpp"
 #include "rs_ldos.hpp"
 #include "fft.hpp"
@@ -1511,6 +1512,65 @@ inline RealSpaceLdosResult ComputeRealSpaceLdos(const ObservableContext& context
     options.emax = pencil.emax;
     return ComputeRealSpaceLdos(atomic_data, pencil.H, pencil.s.get(), *pencil.zt,
                                 pencil.form, collocation, options, comm);
+}
+
+/// Quasi-eigenstate coefficients at every k-point (quasi_eigenstate.hpp), for
+/// any model. The coefficients stay with the ranks that own the orbitals.
+inline QuasiEigenstateResult ComputeQuasiEigenstates(const ObservableContext& context,
+                                                     const QuasiEigenstateOptions& options) {
+    RSATB_PHASE("task/quasi_eigenstate");
+    util::InterruptGuard interrupt_guard;
+    auto& ops = context.RequireOperators();
+    if (!ops.has_bounds()) {
+        throw std::runtime_error("Quasi-eigenstates need the energy window, which was not computed.");
+    }
+    if (options.energies.empty() || !(options.eta > 0.0) || options.n_samples < 1) {
+        throw std::runtime_error(
+            "Quasi-eigenstates need at least one energy, eta > 0 and n_samples >= 1.");
+    }
+    for (double energy : options.energies) {
+        if (energy < ops.emin() || energy > ops.emax()) {
+            throw std::runtime_error("Quasi-eigenstate energy " + std::to_string(energy) +
+                                     " eV is outside the energy window [" +
+                                     std::to_string(ops.emin()) + ", " +
+                                     std::to_string(ops.emax()) + "] eV.");
+        }
+    }
+
+    QuasiEigenstateResult result;
+    result.n_energy = static_cast<int>(options.energies.size());
+    result.n_sample = options.n_samples;
+    const std::vector<int> source =
+        LabelOwnedOrbitals(*context.atomic_data, context.atomic_data->comm, result);
+
+    const auto& kpoints = ops.local_kpoints();
+    const size_t per_k = static_cast<size_t>(result.n_energy) * result.n_sample;
+    result.coefficients.resize(kpoints.size() * per_k * source.size());
+    for (auto* values : {&result.energy_mean, &result.energy_spread, &result.dos}) {
+        values->assign(ops.global_nk() * per_k, 0.0);
+    }
+    for (size_t i = 0; i < kpoints.size(); ++i) {
+        const int k_idx = kpoints[i].first;
+        result.k_index.push_back(k_idx);
+        result.kpoint.insert(result.kpoint.end(), kpoints[i].second.begin(),
+                             kpoints[i].second.end());
+        auto& state = ops.kpoint_state(k_idx);
+        auto* factor = dynamic_cast<ISQRTMPreconditioner<ObservableScalar>*>(
+            state.preconditioner.get());
+        auto cheby = context.MakeChebyshev(state);
+        const size_t offset = static_cast<size_t>(k_idx) * per_k;
+        result.filter_degree = ComputeQuasiEigenstates(
+            *cheby, state.overlap.get(), factor ? &factor->factor() : nullptr,
+            *context.atomic_data, options, source,
+            result.coefficients.data() + i * per_k * source.size(),
+            result.energy_mean.data() + offset, result.energy_spread.data() + offset,
+            result.dos.data() + offset);
+    }
+    for (double& value : result.dos) value *= context.SpinDegeneracy();
+    context.GatherKPointResults(&result.energy_mean);
+    context.GatherKPointResults(&result.energy_spread);
+    context.GatherKPointResults(&result.dos);
+    return result;
 }
 
 /// The real-space electron density, from the same Gamma pencil. Glue only --

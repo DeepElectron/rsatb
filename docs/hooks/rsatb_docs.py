@@ -385,6 +385,7 @@ def _union_index(uri: str, title: str, kicker: str, union, child_dir: str, lead_
 
 TASK_GROUPS = (
     ("Spectrum and populations", ("energy_bounds", "dos", "pdos", "occupation", "fermi_level")),
+    ("States", ("quasi_eigenstate",)),
     ("Real-space electronic structure", ("ldos", "density")),
     ("Electrical and optical response", ("dc", "dc_spectrum", "ac")),
     ("Dynamics and quantum geometry", ("msd", "quantum_metric")),

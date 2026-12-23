@@ -633,6 +633,31 @@ TASK = Union(
                                      choices=("atom", "orbital_slot")),
                                 default="atom"),
             }),
+        "quasi_eigenstate": Obj(
+            "Quasi-eigenstates (also called pseudo-eigenstates) at a list of "
+            "energies, as complex orbital coefficients.\n\n"
+            "Each one is a random superposition of the eigenstates near its "
+            "energy, weighted on average by a Gaussian of width eta. It is an "
+            "eigenstate only when eta is smaller than the level spacing. All "
+            "energies are computed together, so additional energies add little "
+            "cost. Works for every model and every k-point.\n\n"
+            "Each MPI process writes its own file, <label>.rank00000.npz and "
+            "so on, with the coefficients of its orbitals and their indices "
+            "('orbital_index') in the whole basis. A state takes 16 bytes per "
+            "orbital and k-point.",
+            {
+                "label": LABEL,
+                "energies": F(ENERGY_GRID, required=True),
+                "eta": F(_num("Standard deviation of the Gaussian energy window. "
+                              "The cost is proportional to (emax - emin) / eta.",
+                              unit="eV", exclusive_minimum=0.0), default=0.1),
+                "n_samples": F(_int("Number of independent states per energy.",
+                                    minimum=1), default=1),
+                "seed": F(_int("Random seed. The random vectors are tied to the "
+                               "atoms, not to the MPI processes, so the states "
+                               "do not depend on the number of processes apart "
+                               "from rounding.", minimum=0), default=12345),
+            }),
         "ldos": Obj(
             "Local density of states on a real-space grid, at a list of "
             "energies.\n\n"

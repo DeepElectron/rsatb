@@ -186,6 +186,7 @@ output     -> where results are written
 | Goal | Task types |
 |---|---|
 | Spectrum and populations | `energy_bounds`, `dos`, `pdos`, `occupation`, `fermi_level` |
+| States | `quasi_eigenstate` |
 | Real-space electronic structure | `density`, `ldos` |
 | Electrical and optical response | `dc`, `dc_spectrum`, `ac` |
 | Dynamics and quantum geometry | `msd`, `quantum_metric` |
