@@ -780,6 +780,44 @@ PYBIND11_MODULE(_rsatb, m) {
             py::arg("energy_windows") = 1,
             py::arg("fit_fragment_coefficient") = true,
             py::arg("complete_basis") = false, py::arg("fragment_workspace_mb") = 0)
+        .def("compute_quasi_eigenstates", [](rsatb::RSATB& self, std::vector<double> energies,
+                                             double eta, int n_samples, unsigned long seed) {
+             rsatb::calc::QuasiEigenstateOptions opt;
+             opt.energies = std::move(energies);
+             opt.eta = eta;
+             opt.n_samples = n_samples;
+             opt.seed = seed;
+             auto res = self.compute_quasi_eigenstates(opt);
+
+             const py::ssize_t n_e = res.n_energy, n_s = res.n_sample;
+             const py::ssize_t n_k = static_cast<py::ssize_t>(res.k_index.size());
+             const py::ssize_t n_row = static_cast<py::ssize_t>(res.orbital_index.size());
+             const py::ssize_t n_k_all =
+                 static_cast<py::ssize_t>(res.energy_mean.size()) / (n_e * n_s);
+             auto per_state = [&](const std::vector<double>& values) {
+                 return py::array_t<double>({n_k_all, n_e, n_s}, values.data());
+             };
+             py::dict out;
+             out["n_orbital"] = res.n_orbital;
+             out["filter_degree"] = res.filter_degree;
+             out["orbital_index"] = py::array_t<int64_t>(n_row, res.orbital_index.data());
+             out["atom_index"] = py::array_t<int>(n_row, res.atom_index.data());
+             out["atom_orbital"] = py::array_t<int>(n_row, res.atom_orbital.data());
+             out["k_index"] = py::array_t<int>(n_k, res.k_index.data());
+             out["kpoint"] = py::array_t<double>({n_k, py::ssize_t(3)}, res.kpoint.data());
+             out["energy_mean"] = per_state(res.energy_mean);
+             out["energy_spread"] = per_state(res.energy_spread);
+             out["dos"] = per_state(res.dos);
+             // The one large array: hand its buffer over instead of copying it.
+             auto* owned = new std::vector<std::complex<double>>(std::move(res.coefficients));
+             py::capsule owner(owned, [](void* p) {
+                 delete static_cast<std::vector<std::complex<double>>*>(p);
+             });
+             out["coefficients"] = py::array_t<std::complex<double>>({n_k, n_e, n_s, n_row},
+                                                                     owned->data(), owner);
+             return out;
+         }, py::arg("energies"), py::arg("eta"), py::arg("n_samples") = 1,
+            py::arg("seed") = 12345)
         .def("compute_rs_ldos", [](rsatb::RSATB& self, std::vector<double> energies, double eta,
                                    double spacing, int box_edge, int n_samples, int block,
                                    unsigned long seed, int sketch_families) {

@@ -160,6 +160,7 @@ plugins:
           - reference/input/tasks/pdos.md
           - reference/input/tasks/occupation.md
           - reference/input/tasks/fermi_level.md
+          - reference/input/tasks/quasi_eigenstate.md
           - reference/input/tasks/ldos.md
           - reference/input/tasks/density.md
           - reference/input/tasks/dc.md
@@ -270,6 +271,7 @@ nav:
               - energy_bounds: reference/input/tasks/energy_bounds.md
               - dos: reference/input/tasks/dos.md
               - pdos: reference/input/tasks/pdos.md
+              - quasi_eigenstate: reference/input/tasks/quasi_eigenstate.md
               - ldos: reference/input/tasks/ldos.md
               - density: reference/input/tasks/density.md
               - occupation: reference/input/tasks/occupation.md

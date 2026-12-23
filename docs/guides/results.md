@@ -71,6 +71,31 @@ eps = ac["epsilon"][0, :, XX]              # complex dielectric function
 alpha = ac["absorption_coefficient"][0, :, XX]   # 1/cm
 ```
 
+## Quasi-eigenstates { #states }
+
+`quasi_eigenstate` is written one file per MPI process, each holding the
+coefficients of some orbitals and k-points. Put them in place:
+
+```python
+import glob
+import numpy as np
+
+parts = [np.load(p) for p in sorted(glob.glob("results/quasi_eigenstate.rank*.npz"))]
+n_k, n_energy, n_samples = parts[0]["energy_mean"].shape
+n_orbital = sum(len(p["orbital_index"]) for p in parts if 0 in p["k_index"])
+
+c = np.zeros((n_k, n_energy, n_samples, n_orbital), dtype=complex)
+atom = np.zeros(n_orbital, dtype=int)
+for part in parts:
+    atom[part["orbital_index"]] = part["atom_index"]
+    for i, k in enumerate(part["k_index"]):
+        c[k][..., part["orbital_index"]] = part["coefficients"][i]
+```
+
+For an orthogonal model, the weight of each atom in the first state is
+`np.bincount(atom, np.abs(c[0, 0, 0])**2)`. For a non-orthogonal one the
+overlap enters, and $|c|^2$ alone does not sum to one.
+
 ## Real-space grids { #real-space-grids }
 
 `ldos` and `density` are written one file per MPI process, each holding

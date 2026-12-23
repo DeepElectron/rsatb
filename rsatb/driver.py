@@ -279,6 +279,47 @@ class RSATB:
             out["grid"] = full.reshape((n_energy,) + tuple(out["shape"]))
         return out
 
+    def compute_quasi_eigenstates(self, energies, eta, n_samples=1, seed=12345):
+        """Compute quasi-eigenstates (pseudo-eigenstates) as orbital coefficients.
+
+        A quasi-eigenstate at energy E is a random superposition of the
+        eigenstates near E: the squared amplitude of eigenstate n is on average
+        proportional to a Gaussian of standard deviation eta in E - E_n. It
+        approaches an eigenstate only when eta is smaller than the level spacing.
+        Works for every model, at every k-point.
+
+        Args:
+            energies (list of float): Energies in eV (absolute), inside the
+                energy window.
+            eta (float): Standard deviation of the energy window, eV. The cost is
+                proportional to (emax - emin) / eta.
+            n_samples (int): Independent states per energy.
+            seed (int): Random seed. The random vectors are tied to the atoms, not
+                to the MPI processes, so the states do not depend on the number of
+                processes apart from rounding.
+
+        Returns:
+            dict with keys:
+                coefficients: (n_k, n_energy, n_samples, n_owned) complex
+                    coefficients c for the k-points and orbitals of this process,
+                    normalized so that c^H S c = 1. With one process these are all
+                    the orbitals, with the atoms in input order.
+                orbital_index: (n_owned,) index of each orbital in the whole basis,
+                    atoms in input order.
+                atom_index, atom_orbital: (n_owned,) the atom of each orbital and
+                    its place within the atom.
+                k_index, kpoint: (n_k,) and (n_k, 3) the k-points of this process.
+                    The Bloch state is the sum over orbitals j and lattice vectors
+                    R of c_j exp(-2 pi i k . (R + f_j)) phi_j(r - R - r_j), with
+                    f_j the fractional position of the atom.
+                energy_mean, energy_spread: (n_k_all, n_energy, n_samples) mean and
+                    standard deviation of the energy in each state, eV.
+                dos: same shape; c^H S c before normalization, an estimate of the
+                    DOS at that energy in states/eV, both spins counted.
+                n_orbital, filter_degree: basis size and Chebyshev terms used.
+        """
+        return self._cpp_obj.compute_quasi_eigenstates(list(energies), eta, n_samples, seed)
+
     def n_states(self):
         """Return the states in the simulated cell, both spins counted.
 

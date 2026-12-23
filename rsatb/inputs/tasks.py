@@ -85,6 +85,34 @@ def _ldos(calc, task, options, result):
         result.scalars["predicted_rel_error_max"] = float(
             np.max(out["predicted_rel_error"]))
 
+
+def _quasi_eigenstate(calc, task, options, result):
+    import numpy as np
+
+    energies = np.asarray(build_energies(task["energies"]), dtype=float)
+    eta = task["eta"]
+    out = calc.compute_quasi_eigenstates(energies, eta, n_samples=task["n_samples"],
+                                         seed=task["seed"])
+
+    # Each process writes its own orbitals, as the grid tasks do their points.
+    result.distributed = True
+    result.arrays["energy"] = energies
+    for name in ("coefficients", "orbital_index", "atom_index", "atom_orbital", "k_index",
+                 "kpoint", "energy_mean", "energy_spread", "dos"):
+        result.arrays[name] = out[name]
+    result.scalars["n_orbital"] = int(out["n_orbital"])
+    result.scalars["filter_degree"] = int(out["filter_degree"])
+
+    # In a gap the filter keeps only its tails, from states away from E.
+    offset = np.hypot(out["energy_mean"] - energies[None, :, None], out["energy_spread"])
+    far = offset.min(axis=(0, 2)) > 2.0 * eta
+    if far.any():
+        result.warnings.append(
+            "no states within about 2 eta of {} eV: the output there is made of states "
+            "farther away (see energy_mean)".format(
+                ", ".join("{:g}".format(e) for e in energies[far])))
+
+
 def _pdos(calc, task, options, result):
     import numpy as np
 
@@ -247,6 +275,7 @@ RUNNERS: Dict[str, Callable] = {
     "energy_bounds": _energy_bounds,
     "dos": _dos,
     "pdos": _pdos,
+    "quasi_eigenstate": _quasi_eigenstate,
     "ldos": _ldos,
     "density": _density,
     "ac": _ac,

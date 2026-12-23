@@ -350,6 +350,13 @@ public:
                                           std::move(options));
     }
 
+    /// Random states filtered to each energy, as orbital coefficients, at every
+    /// k-point (calc/quasi_eigenstate.hpp). Each rank returns its own orbitals.
+    calc::QuasiEigenstateResult compute_quasi_eigenstates(
+        const calc::QuasiEigenstateOptions& options) {
+        return calc::ComputeQuasiEigenstates(observable_context(), options);
+    }
+
     /// Real-space electron density; same constraints as compute_rs_ldos
     /// (Gamma-only, needs real-space orbitals). Bounds come from the operator
     /// set; the options' emin/emax are overwritten.
