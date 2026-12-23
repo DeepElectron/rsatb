@@ -24,7 +24,21 @@ arXiv:2612.18676 (2026).
 }
 ```
 
-To cite a specific version of the code as well:
+RSATB's sparse matrices are handled by [VBCSR](https://github.com/DeepElectron/vbcsr). To cite that library, use [arXiv:2609.04397](https://arxiv.org/abs/2609.04397):
+
+```bibtex
+@misc{zhouyin2026vbcsr,
+  title         = {Accelerating Atom Simulations with Variable-Block Sparse Matrix Library},
+  author        = {Zhouyin, Zhanghao and Guo, Hong},
+  year          = {2026},
+  eprint        = {2609.04397},
+  archivePrefix = {arXiv},
+  primaryClass  = {cond-mat.mtrl-sci},
+  url           = {https://arxiv.org/abs/2609.04397}
+}
+```
+
+To cite a specific version of RSATB as well:
 
 ```bibtex
 @software{rsatb,
